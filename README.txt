@@ -8,7 +8,7 @@ THE REQUEST PATH (read the files in this order to follow one request)
   client app (OpenAI SDK, team key "sk-...")
     |  https://<edge host>/v1/chat/completions
     v
-  1. azure load balancer       public ip of the edge envoy service
+  1. azure load balancer       static public ip from terraform's shared layer, so dns survives cluster rebuilds
     v
   2. API GATEWAY  edge envoy    charts/api-gateway (edge.*)           environments/<env>/api-gateway.yaml
        tls (cert-manager), http->https, request size and time limits, flood guard per envoy pod,
@@ -99,8 +99,11 @@ COMMANDS  (make help lists them)
   make smoke ENV=stage CTX=<aks context>                  the same checks against stage after argo cd synced
 
   a real environment (costs money, applied by hand from the private repo, never from here):
-    terraform bootstrap -> <env>/shared (kept) -> <env>/cluster (per sitting) -> infra-values.sh <env>
-    -> upload the weights once -> scripts/bootstrap-gitops.sh here -> make smoke -> destroy <env>/cluster
+    terraform bootstrap -> <env>/shared (kept) -> dns A record for the edge name, once -> <env>/cluster (per sitting)
+    -> infra-values.sh <env> -> upload the weights once -> scripts/bootstrap-gitops.sh here -> make smoke
+    -> destroy <env>/cluster
+  certificates: let's encrypt staging on stage (5 production certificates per name per week, and every
+    rebuild asks again). switch environments/stage/api-gateway.yaml to production for the demo day.
 
 
 WHAT IS SIMULATED ON KIND

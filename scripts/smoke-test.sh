@@ -16,7 +16,9 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$ctx" ] || die "pass --context explicitly"; need_env "$env"
 k="kubectl --context $ctx"
-[ -n "$host" ] || host="$( [ "$env" = kind ] && echo llm.kind.local || yq -r '.edge.hostname' < "$ROOT/environments/$env/api-gateway.yaml")"
+# the edge name: --host, else the private repo's generated values (INFRA_VALUES_DIR), else the env file
+infra_edge="$(infra_dir "$env")/api-gateway.yaml"
+[ -n "$host" ] || host="$( [ "$env" = kind ] && echo llm.kind.local || yq -r '.edge.hostname' < "$( [ -f "$infra_edge" ] && echo "$infra_edge" || echo "$ROOT/environments/$env/api-gateway.yaml")")"
 model=llama-3.1-8b-instruct
 pass=0; failn=0
 check() { if [ "$2" = "$3" ]; then echo "PASS $1 ($3)"; pass=$((pass+1)); else echo "FAIL $1: want $2, got $3"; failn=$((failn+1)); fi; }
