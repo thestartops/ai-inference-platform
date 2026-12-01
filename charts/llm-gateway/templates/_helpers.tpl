@@ -24,6 +24,11 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- $_ := set $gs "allow_requests_on_db_unavailable" .Values.database.allowRequestsOnDbUnavailable -}}
 {{- end -}}
 {{- $_ := set $c "general_settings" $gs -}}
+{{- if .Values.langsmith.enabled -}}
+{{- $ls := $c.litellm_settings | default dict -}}
+{{- $_ := set $ls "success_callback" (append ($ls.success_callback | default list) "langsmith") -}}
+{{- $_ := set $c "litellm_settings" $ls -}}
+{{- end -}}
 {{- if .Values.redis.enabled -}}
 {{- $rs := $c.router_settings | default dict -}}
 {{- $_ := set $rs "redis_host" "os.environ/REDIS_HOST" -}}
@@ -45,4 +50,15 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 - name: LITELLM_LOCAL_MODEL_COST_MAP     # use the price list baked in the image; no download at start
   value: "True"
+{{- end -}}
+{{/* langsmith env, main container only */}}
+{{- define "llmgw.langsmithEnv" -}}
+- name: LANGSMITH_API_KEY
+  valueFrom: {secretKeyRef: {name: {{ .Values.langsmith.apiKeySecret.name | default .Values.secrets.name }}, key: {{ .Values.langsmith.apiKeySecret.key }}}}
+- name: LANGSMITH_PROJECT
+  value: {{ .Values.langsmith.project | quote }}
+{{- if .Values.langsmith.endpoint }}
+- name: LANGSMITH_BASE_URL
+  value: {{ .Values.langsmith.endpoint | quote }}
+{{- end }}
 {{- end -}}

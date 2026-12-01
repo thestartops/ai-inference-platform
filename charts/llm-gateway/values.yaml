@@ -45,6 +45,25 @@ azureKeyVault:
     litellm-salt-key: salt-key
     litellm-database-url: database-url
 
+# langsmith: send a trace per request (model, tokens, latency, cost, status) to LangSmith. off by default;
+# turning it on sends data to a third party, so it is the owner's call per environment.
+# prompts and answers stay in the cluster: config.litellm_settings.turn_off_message_logging is true, which
+# litellm documents as "prevents the messages and responses from being logged to your logging provider,
+# but request metadata (spend) is still tracked". the docs only show that with langfuse, so send one test
+# request after enabling and look at the trace before trusting it with real traffic.
+# only success_callback is set: the litellm langsmith page doesn't document a failure_callback.
+# the api key is never in this file. with azureKeyVault.enabled it is read from the key vault object
+# langsmith-api-key (add that secret to the vault first); otherwise from the k8s secret named below.
+# egress: the network policy here only limits ingress, so the pod can already reach langsmith on 443.
+# if you add an egress policy later, allow tcp 443 to api.smith.langchain.com (or your endpoint).
+langsmith:
+  enabled: false
+  project: ai-inference-platform
+  endpoint: ""                    # empty = langsmith cloud. set it for a self-hosted or eu instance
+  apiKeySecret:
+    name: ""                      # empty = the litellm secret above (secrets.name)
+    key: langsmith-api-key        # key inside that secret
+
 # postgres: keys, teams, budgets and spend logs live here. without it litellm runs, but only with
 # the master key: no team keys, no budgets. prod uses azure postgres flexible server (terraform)
 database:
