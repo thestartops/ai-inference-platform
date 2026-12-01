@@ -1,10 +1,23 @@
 #!/usr/bin/env bash
-# end-to-end check of the request path on kind. every check prints PASS or FAIL with what it saw.
-#   client -> edge gateway (https) -> litellm (team key) -> inference gateway -> picker -> engine pod
+# end-to-end check of the request path. every check prints PASS or FAIL with what it saw.
+#   client -> edge gateway (https) -> litellm (team key) -> [inference gateway -> picker] -> engine pod
+# the bracketed hops only where components.inferencePool is on (kind, prod; stage calls vllm directly)
+#   scripts/smoke-test.sh --context kind-aip-kind
+#   scripts/smoke-test.sh --context <aks context> --env stage [--host <edge host name>]
 source "$(dirname "$0")/lib.sh"
-[ "${1:-}" = --context ] || die "usage: scripts/smoke-test.sh --context kind-aip-kind"
-ctx="$2"; k="kubectl --context $ctx"
-host=llm.kind.local; model=llama-3.1-8b-instruct
+ctx=""; env=kind; host=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --context) ctx="${2:?context}"; shift 2 ;;
+    --env) env="${2:?env}"; shift 2 ;;
+    --host) host="${2:?host}"; shift 2 ;;
+    *) die "usage: scripts/smoke-test.sh --context <ctx> [--env kind|stage|prod] [--host name]" ;;
+  esac
+done
+[ -n "$ctx" ] || die "pass --context explicitly"; need_env "$env"
+k="kubectl --context $ctx"
+[ -n "$host" ] || host="$( [ "$env" = kind ] && echo llm.kind.local || yq -r '.edge.hostname' < "$ROOT/environments/$env/api-gateway.yaml")"
+model=llama-3.1-8b-instruct
 pass=0; failn=0
 check() { if [ "$2" = "$3" ]; then echo "PASS $1 ($3)"; pass=$((pass+1)); else echo "FAIL $1: want $2, got $3"; failn=$((failn+1)); fi; }
 
@@ -42,6 +55,7 @@ blocked="$($k run np-probe-$$ --rm -i --restart=Never --image=curlimages/curl:8.
   curl -s -m 5 -o /dev/null -w '%{http_code}' http://vllm-llama-3-1-8b-instruct.models.svc:8000/v1/models 2>/dev/null || true)"
 check "engine not reachable from another namespace" blocked "$( [[ "$blocked" =~ ^(000|)$ ]] || [[ "$blocked" == *"000"* ]] && echo blocked || echo "open:$blocked")"
 
+if component_on "$env" inferencePool; then
 say "5. the endpoint picker spreads requests over the engine pods"
 for i in $(seq 1 12); do
   edge /v1/chat/completions -o /dev/null -H "Authorization: Bearer $key" -H 'content-type: application/json' \
@@ -53,12 +67,20 @@ served="$(for p in $($k -n models get pods -l inference.platform/model=llama-3-1
   $k -n models exec "$p" -- sh -c 'wget -qO- localhost:8000/metrics 2>/dev/null || curl -s localhost:8000/metrics' \
   | awk '/^vllm:request_success_total/ {s+=$NF} END {print (s>0)?1:0}'; done | paste -sd+ | bc)"
 check "more than one engine pod served requests" yes "$( [ "${served:-0}" -ge 2 ] && echo yes || echo "no ($served)")"
+else
+  say "5. no picker in $env: the one engine pod answers"
+  served="$(for p in $($k -n models get pods -l inference.platform/model=llama-3-1-8b-instruct -o name); do
+    $k -n models exec "$p" -- sh -c 'wget -qO- localhost:8000/metrics 2>/dev/null || curl -s localhost:8000/metrics' \
+    | awk '/^vllm:request_success_total/ {s+=$NF} END {print (s>0)?1:0}'; done | paste -sd+ | bc)"
+  check "the engine pod served requests" yes "$( [ "${served:-0}" -ge 1 ] && echo yes || echo "no ($served)")"
+fi
 
 say "6. autoscaling and alerts are wired"
-check "keda scaledobject ready" True "$($k -n models get scaledobject -o jsonpath='{.items[0].status.conditions[?(@.type=="Ready")].status}')"
+component_on "$env" keda && check "keda scaledobject ready" True "$($k -n models get scaledobject -o jsonpath='{.items[0].status.conditions[?(@.type=="Ready")].status}')"
 $k -n monitoring port-forward svc/kube-prometheus-stack-prometheus 19090:9090 >/dev/null 2>&1 & pids+=($!); sleep 3
 series="$(curl -s 'localhost:19090/api/v1/query' --data-urlencode 'query=count(vllm:num_requests_waiting{namespace="models"})' | jq -r '.data.result[0].value[1] // 0')"
-check "prometheus scrapes every engine pod" yes "$( [ "$series" -ge 2 ] && echo yes || echo "no ($series)")"
+want=1; component_on "$env" inferencePool && want=2
+check "prometheus scrapes every engine pod" yes "$( [ "$series" -ge "$want" ] && echo yes || echo "no ($series)")"
 rules="$(curl -s localhost:19090/api/v1/rules | jq '[.data.groups[].rules[].name | select(startswith("Vllm"))] | length')"
 check "vllm alert rules loaded" 5 "$rules"
 
