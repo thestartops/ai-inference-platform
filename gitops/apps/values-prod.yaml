@@ -1,0 +1,8 @@
+# prod: several replicas across zones, so model-aware routing and queue-based autoscaling pay off
+components:
+  aiGateway: true
+  inferencePool: true
+  certManager: true
+  keda: true
+  gpu: true
+  dashboards: true

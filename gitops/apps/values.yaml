@@ -1,0 +1,38 @@
+# the app-of-apps for one environment. argo cd renders this chart into one Application per release.
+#
+# the root Application that points here lives in the private infra repo (gitops/<env>/root-app.yaml),
+# because it carries the azure ids from terraform. it passes:
+#   valueFiles:   versions.yaml, values-<env>.yaml   (both in this folder)
+#   valuesObject: env, repoURL, targetRevision, infra
+# so this public repo never holds a client id, account name or tenant.
+#
+# sync waves (lower first; argo cd waits for every app in a wave to be Healthy):
+#   -3 crds          InferencePool, ai gateway crds
+#   -2 add-ons       envoy gateway, ai gateway, cert-manager, keda, kube-prometheus-stack, device plugin
+#   -1 on add-ons    dcgm exporter (needs the ServiceMonitor crd), dashboards
+#    0 edge          api-gateway (Gateway, certificate, policies)
+#    1 workloads     llm-gateway, vllm
+#    2 routing       inference pool (needs the vllm pods to select)
+
+env: ""
+repoURL: ""                       # this repo, e.g. https://github.com/<owner>/ai-inference-platform.git
+targetRevision: main
+project: default
+destinationServer: https://kubernetes.default.svc
+
+# helm values from terraform outputs, keyed by chart folder (vllm, llm-gateway, api-gateway).
+# written by scripts/infra-values.sh in the private repo
+infra: {}
+
+# what runs in this environment. scripts/deploy.sh reads the same switches (yq), so the manual
+# path and argo cd install the same set
+components:
+  aiGateway: true                 # envoy ai gateway: turns InferencePool backends into envoy config
+  inferencePool: true             # internal inference gateway + llm-d endpoint picker
+  certManager: true               # certificate for the edge listener
+  keda: true                      # queue-based autoscaling for vllm
+  gpu: true                       # nvidia device plugin + dcgm exporter
+  dashboards: true                # grafana dashboards as configmaps
+
+# filled from versions.yaml (generated from platform/versions.env)
+versions: {}

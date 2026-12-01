@@ -1,0 +1,138 @@
+{{- /* third-party add-ons: upstream charts at pinned versions, our values files from this repo */ -}}
+{{- $v := required "pass versions.yaml as a value file" .Values.versions -}}
+{{- $c := .Values.components -}}
+{{- $env := required "env is required" .Values.env -}}
+{{- if $c.inferencePool }}
+---
+{{ include "apps.meta" (dict "name" "inference-pool-crd" "wave" -3) }}
+spec:
+  {{- include "apps.common" (dict "root" . "namespace" "default" "ssa" true) | nindent 2 }}
+  source:
+    repoURL: {{ .Values.repoURL }}
+    targetRevision: {{ .Values.targetRevision }}
+    path: platform/crds
+    directory:
+      include: {{ printf "gateway-api-inference-extension-%s.yaml" $v.gaie | quote }}
+{{- end }}
+{{- if $c.aiGateway }}
+---
+{{ include "apps.meta" (dict "name" "ai-gateway-crds" "wave" -3) }}
+spec:
+  {{- include "apps.common" (dict "root" . "namespace" "envoy-ai-gateway-system" "ssa" true) | nindent 2 }}
+  source:
+    repoURL: {{ $v.aiGatewayCrds.chart }}
+    path: .
+    targetRevision: {{ $v.aiGatewayCrds.version }}
+    helm:
+      releaseName: aieg-crd
+---
+{{ include "apps.meta" (dict "name" "ai-gateway" "wave" -2) }}
+spec:
+  {{- include "apps.common" (dict "root" . "namespace" "envoy-ai-gateway-system" "ssa" false) | nindent 2 }}
+  source:
+    repoURL: {{ $v.aiGateway.chart }}
+    path: .
+    targetRevision: {{ $v.aiGateway.version }}
+    helm:
+      releaseName: aieg
+{{- end }}
+---
+{{ include "apps.meta" (dict "name" "envoy-gateway" "wave" -2) }}
+spec:
+  {{- include "apps.common" (dict "root" . "namespace" "envoy-gateway-system" "ssa" true) | nindent 2 }}
+  sources:
+    - repoURL: {{ $v.envoyGateway.chart }}
+      path: .
+      targetRevision: {{ $v.envoyGateway.version }}
+      helm:
+        releaseName: eg
+        valueFiles:
+          - $values/platform/envoy-gateway.yaml
+          {{- if $c.aiGateway }}
+          - $values/platform/envoy-gateway-ai-extension.yaml
+          {{- end }}
+    {{- include "apps.valuesRef" . | nindent 4 }}
+{{- if $c.certManager }}
+---
+{{ include "apps.meta" (dict "name" "cert-manager" "wave" -2) }}
+spec:
+  {{- include "apps.common" (dict "root" . "namespace" "cert-manager" "ssa" true) | nindent 2 }}
+  sources:
+    - repoURL: {{ $v.certManager.chart }}
+      path: .
+      targetRevision: {{ $v.certManager.version }}
+      helm:
+        releaseName: cert-manager
+        valueFiles:
+          - $values/platform/cert-manager.yaml
+    {{- include "apps.valuesRef" . | nindent 4 }}
+{{- end }}
+{{- if $c.keda }}
+---
+{{ include "apps.meta" (dict "name" "keda" "wave" -2) }}
+spec:
+  {{- include "apps.common" (dict "root" . "namespace" "keda" "ssa" true) | nindent 2 }}
+  sources:
+    - repoURL: {{ $v.keda.repo }}
+      chart: {{ $v.keda.chart }}
+      targetRevision: {{ $v.keda.version }}
+      helm:
+        releaseName: keda
+        valueFiles:
+          - $values/platform/keda.yaml
+    {{- include "apps.valuesRef" . | nindent 4 }}
+{{- end }}
+---
+{{ include "apps.meta" (dict "name" "kube-prometheus-stack" "wave" -2) }}
+spec:
+  {{- include "apps.common" (dict "root" . "namespace" "monitoring" "ssa" true) | nindent 2 }}
+  sources:
+    - repoURL: {{ $v.kubePrometheusStack.chart }}
+      path: .
+      targetRevision: {{ $v.kubePrometheusStack.version }}
+      helm:
+        releaseName: kube-prometheus-stack
+        valueFiles:
+          - $values/platform/kube-prometheus-stack.yaml
+          - {{ printf "$values/environments/%s/platform/kube-prometheus-stack.yaml" $env }}
+    {{- include "apps.valuesRef" . | nindent 4 }}
+{{- if $c.gpu }}
+---
+{{ include "apps.meta" (dict "name" "nvidia-device-plugin" "wave" -2) }}
+spec:
+  {{- include "apps.common" (dict "root" . "namespace" "kube-system" "ssa" false) | nindent 2 }}
+  sources:
+    - repoURL: {{ $v.nvidiaDevicePlugin.repo }}
+      chart: {{ $v.nvidiaDevicePlugin.chart }}
+      targetRevision: {{ $v.nvidiaDevicePlugin.version }}
+      helm:
+        releaseName: nvdp
+        valueFiles:
+          - $values/platform/nvidia-device-plugin.yaml
+    {{- include "apps.valuesRef" . | nindent 4 }}
+---
+{{ include "apps.meta" (dict "name" "dcgm-exporter" "wave" -1) }}
+spec:
+  {{- include "apps.common" (dict "root" . "namespace" "monitoring" "ssa" false) | nindent 2 }}
+  sources:
+    - repoURL: {{ $v.dcgmExporter.repo }}
+      chart: {{ $v.dcgmExporter.chart }}
+      targetRevision: {{ $v.dcgmExporter.version }}
+      helm:
+        releaseName: dcgm
+        valueFiles:
+          - $values/platform/dcgm-exporter.yaml
+    {{- include "apps.valuesRef" . | nindent 4 }}
+{{- end }}
+{{- if $c.dashboards }}
+---
+{{ include "apps.meta" (dict "name" "dashboards" "wave" -1) }}
+spec:
+  {{- include "apps.common" (dict "root" . "namespace" "monitoring" "ssa" false) | nindent 2 }}
+  source:
+    repoURL: {{ .Values.repoURL }}
+    targetRevision: {{ .Values.targetRevision }}
+    path: charts/dashboards
+    helm:
+      releaseName: dashboards
+{{- end }}

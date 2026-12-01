@@ -1,0 +1,10 @@
+# stage: one T4, one vllm replica. litellm calls vllm directly, so there is no inference gateway,
+# no endpoint picker and no ai gateway to run (one pod gives a picker nothing to choose).
+# the gpu pool max is one node, so keda would have nothing to scale to
+components:
+  aiGateway: false
+  inferencePool: false
+  certManager: true
+  keda: false
+  gpu: true
+  dashboards: true
