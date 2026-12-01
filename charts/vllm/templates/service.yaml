@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "vllm.fullname" . }}
+  labels:
+    {{- include "vllm.labels" . | nindent 4 }}
+spec:
+  # the inference gateway does not use this service: the endpoint picker sends each request to one
+  # pod directly. the service is for prometheus and for a direct check with port-forward.
+  type: {{ .Values.service.type }}
+  selector:
+    {{- include "vllm.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.service.port }}
+      targetPort: http

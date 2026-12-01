@@ -1,0 +1,7 @@
+# only on GPU nodes. the pool is tainted, so the plugin needs the toleration too
+nodeSelector:
+  workload: inference
+tolerations:
+  - key: nvidia.com/gpu
+    operator: Exists
+    effect: NoSchedule

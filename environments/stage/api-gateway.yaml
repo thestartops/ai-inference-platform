@@ -1,0 +1,13 @@
+edge:
+  hostname: llm-stage.example.com      # point a dns A record at the edge service's public ip
+  tls:
+    clusterIssuer: letsencrypt
+  replicas: 1
+  pdbMinAvailable: 0                   # one replica: let nodes drain
+inference:
+  replicas: 1
+  pdbMinAvailable: 0
+nodeSelector: {workload: apps}
+issuer:
+  name: letsencrypt
+  type: acme

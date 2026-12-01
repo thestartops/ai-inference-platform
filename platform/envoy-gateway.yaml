@@ -1,0 +1,40 @@
+# envoy gateway controller. the same settings POC 6 ran (2026-11-28) minus its redis rate limiter:
+# per-team limits live in the llm gateway, the edge only needs a local (per pod) flood guard.
+config:
+  envoyGateway:
+    gateway:
+      controllerName: gateway.envoyproxy.io/gatewayclass-controller
+    logging:
+      level:
+        default: info
+    provider:
+      type: Kubernetes
+      kubernetes:
+        deploy:
+          # envoy pods run in each Gateway's own namespace (gateway), not in envoy-gateway-system.
+          # the InferencePool conformance setup uses this mode
+          type: GatewayNamespace
+    extensionApis:
+      enableEnvoyPatchPolicy: true
+      enableBackend: true
+    # InferencePool is not built into envoy gateway: the ai gateway controller translates it.
+    # envoy gateway calls it on every route change (xds hooks) and hands it InferencePool objects
+    extensionManager:
+      backendResources:
+        - group: inference.networking.k8s.io
+          kind: InferencePool
+          version: v1
+      hooks:
+        xdsTranslator:
+          translation:
+            listener: {includeAll: true}
+            route: {includeAll: true}
+            cluster: {includeAll: true}
+            secret: {includeAll: true}
+          post: [Translation, Cluster, Route]
+      service:
+        fqdn:
+          hostname: ai-gateway-controller.envoy-ai-gateway-system.svc.cluster.local
+          port: 1063
+deployment:
+  replicas: 1          # controller only: envoy keeps serving with the last config if it is down

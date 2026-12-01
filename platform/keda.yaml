@@ -1,0 +1,5 @@
+# defaults are fine. keda's own crds come with the chart.
+resources:
+  operator:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {memory: 512Mi}

@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: litellm-config
+  labels:
+    {{- include "llmgw.labels" . | nindent 4 }}
+data:
+  config.yaml: |
+    {{- include "llmgw.config" . | nindent 4 }}

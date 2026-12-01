@@ -1,0 +1,21 @@
+apiVersion: inference.networking.k8s.io/v1
+kind: InferencePool
+metadata:
+  name: {{ include "pool.name" . }}
+  labels:
+    {{- include "pool.labels" . | nindent 4 }}
+spec:
+  # the same labels the vllm chart puts on its pods (charts/vllm vllm.selectorLabels)
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: vllm
+      app.kubernetes.io/instance: {{ .Values.vllmRelease }}
+      inference.platform/model: {{ .Values.modelName | replace "." "-" }}
+  targetPorts:
+    - number: {{ .Values.targetPort }}
+  endpointPickerRef:
+    name: {{ include "pool.epp" . }}
+    kind: Service
+    port:
+      number: {{ .Values.endpointPicker.grpcPort }}
+    failureMode: {{ .Values.pool.failureMode }}

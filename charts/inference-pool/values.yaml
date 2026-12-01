@@ -1,0 +1,70 @@
+# inference-pool chart: how a request finds the right vLLM pod for one model.
+#
+#   llm gateway (litellm) --POST /<model>/v1/chat/completions--> inference gateway (envoy)
+#     envoy asks the endpoint picker "which pod?" over gRPC (ext_proc), with the request in hand
+#     the picker scores every ready pod of the pool: queue length, KV cache use, prefix cache hit
+#     envoy sends the request to that pod, path rewritten to /v1/chat/completions
+#
+# why not a plain Service: a Service picks pods at random (or round robin). an LLM request can take
+# 50 ms or 50 s; random picks pile long requests on one pod while another sits idle, and they
+# throw away the prefix cache (the same system prompt lands on a pod that never saw it).
+#
+# versions (2026-11-28, POC 6 ran these together): InferencePool API inference.networking.k8s.io/v1
+# from gateway-api-inference-extension v1.6.2, picker image llm-d-router-endpoint-picker v1.0.0,
+# envoy gateway v1.10.0 with envoy ai gateway v1.3.0 as its InferencePool extension.
+
+# must equal the vllm release's model.servedName: the pool selects pods by the label derived from it
+modelName: llama-3.1-8b-instruct
+# the vllm chart's release name (its pods carry app.kubernetes.io/instance=<this>)
+vllmRelease: vllm-llama
+
+targetPort: 8000
+
+pool:
+  # FailClose: picker down = requests fail (503). FailOpen: envoy picks a pod itself, no smart routing.
+  # stage keeps FailClose so a broken picker is seen at once. prod chooses FailOpen: worse routing
+  # for a few minutes beats an outage.
+  failureMode: FailClose
+
+endpointPicker:
+  image: ghcr.io/llm-d/llm-d-router-endpoint-picker:v1.0.0
+  # one replica. the prefix-cache scorer keeps its memory of "which pod saw which prompt" in-process;
+  # two active pickers would each know half. a restart only loses that memory for a minute.
+  replicas: 1
+  logVerbosity: 2                 # 4 logs every decision (debug); 2 is quiet enough for prod
+  grpcPort: 9002
+  healthPort: 9003
+  metricsPort: 9090
+  # the picker can require a token on /metrics. off here; the network policy limits /metrics to monitoring
+  metricsEndpointAuth: false
+  # the scoring plugins and their weights. a pod's score = sum(weight x plugin score); highest wins.
+  #   queue-scorer                fewer requests waiting in that pod -> higher
+  #   kv-cache-utilization-scorer emptier KV cache -> higher (less chance of preemption)
+  #   prefix-cache-scorer         pod that already holds this prompt's start -> higher (skips prefill work)
+  scorers:
+    queue-scorer: 1
+    kv-cache-utilization-scorer: 1
+    prefix-cache-scorer: 1
+  resources:
+    requests: {cpu: 200m, memory: 256Mi}
+    limits: {memory: 1Gi}
+  nodeSelector: {}
+  tolerations: []
+
+route:
+  enabled: true
+  # the internal gateway (charts/api-gateway, inference.enabled)
+  gatewayName: inference
+  gatewayNamespace: gateway
+  # one gateway serves many models; the first path segment says which. the llm gateway's api_base
+  # for this model is http://<inference gateway>/<pathPrefix>/v1
+  pathPrefix: /llama-3.1-8b-instruct
+  # whole-request limit, queue wait included. long answers stream for a while: keep it above the
+  # longest answer you allow (max_tokens / tokens per second), and below the llm gateway's timeout.
+  requestTimeout: 300s
+
+networkPolicy:
+  enabled: true
+  # envoy (inference gateway pods) calls the picker's gRPC port; prometheus reads its metrics
+  gatewayNamespace: gateway
+  monitoringNamespace: monitoring

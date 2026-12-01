@@ -1,0 +1,45 @@
+{{- if .Values.metrics.prometheusRule.enabled }}
+{{- $r := .Values.metrics.prometheusRule }}
+{{- $sel := printf "namespace=\"%s\",model_name=\"%s\"" .Release.Namespace .Values.model.servedName }}
+# metric names checked against vllm v0.34.0 (vllm/v1/metrics/loggers.py)
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "vllm.fullname" . }}
+  labels:
+    {{- include "vllm.labels" . | nindent 4 }}
+spec:
+  groups:
+    - name: {{ include "vllm.fullname" . }}
+      rules:
+        - alert: VllmNoReadyReplica
+          expr: sum(kube_deployment_status_replicas_available{namespace="{{ .Release.Namespace }}",deployment="{{ include "vllm.fullname" . }}"}) < 1
+          for: 5m
+          labels: {severity: critical}
+          annotations:
+            summary: "{{ .Values.model.servedName }} has no ready replica: every request to it fails"
+        - alert: VllmQueueBuilding
+          expr: sum(vllm:num_requests_waiting{ {{- $sel -}} }) > {{ $r.queueWaiting }}
+          for: 5m
+          labels: {severity: warning}
+          annotations:
+            summary: "{{ .Values.model.servedName }}: requests are waiting in the engine queue for 5 minutes (at max replicas or scale-up stuck)"
+        - alert: VllmSlowFirstToken
+          expr: histogram_quantile(0.95, sum by (le) (rate(vllm:time_to_first_token_seconds_bucket{ {{- $sel -}} }[5m]))) > {{ $r.ttftP95Seconds }}
+          for: 10m
+          labels: {severity: warning}
+          annotations:
+            summary: "{{ .Values.model.servedName }}: p95 time to first token above {{ $r.ttftP95Seconds }}s"
+        - alert: VllmKvCacheFull
+          expr: max(vllm:kv_cache_usage_perc{ {{- $sel -}} }) > {{ $r.kvCacheUsage }}
+          for: 10m
+          labels: {severity: warning}
+          annotations:
+            summary: "{{ .Values.model.servedName }}: KV cache above {{ $r.kvCacheUsage }}; requests get preempted and recomputed"
+        - alert: VllmPreempting
+          expr: sum(rate(vllm:num_preemptions_total{ {{- $sel -}} }[5m])) > 0
+          for: 15m
+          labels: {severity: info}
+          annotations:
+            summary: "{{ .Values.model.servedName }}: preemptions for 15 minutes. lower maxNumSeqs or add replicas"
+{{- end }}

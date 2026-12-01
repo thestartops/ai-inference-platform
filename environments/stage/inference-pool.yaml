@@ -1,0 +1,6 @@
+modelName: llama-3.1-8b-instruct
+vllmRelease: vllm-llama
+pool:
+  failureMode: FailClose      # stage: a broken picker should fail loudly, not hide behind random routing
+endpointPicker:
+  nodeSelector: {workload: apps}

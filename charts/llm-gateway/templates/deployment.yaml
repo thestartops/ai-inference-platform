@@ -1,0 +1,139 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: litellm
+  labels:
+    {{- include "llmgw.labels" . | nindent 4 }}
+spec:
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ .Values.replicaCount }}
+  {{- end }}
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxSurge: 1, maxUnavailable: 0}
+  selector:
+    matchLabels:
+      {{- include "llmgw.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "llmgw.selector" . | nindent 8 }}
+        {{- if .Values.azureKeyVault.enabled }}
+        azure.workload.identity/use: "true"
+        {{- end }}
+      annotations:
+        checksum/config: {{ include "llmgw.config" . | sha256sum | trunc 12 }}
+    spec:
+      serviceAccountName: {{ .Values.serviceAccount.name }}
+      automountServiceAccountToken: {{ .Values.azureKeyVault.enabled }}
+      terminationGracePeriodSeconds: 60   # streams in flight get a minute to finish on rollout
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- if and .Values.migrations.enabled .Values.database.enabled }}
+      initContainers:
+        # "prisma migrate deploy" through the image's migrations component: applies pending schema
+        # changes and exits. prisma holds a postgres advisory lock while it runs, so pods starting
+        # together queue on the lock instead of racing; when the schema is current it is a no-op.
+        - name: migrations
+          image: {{ include "llmgw.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["migrations"]
+          env:
+            {{- include "llmgw.env" . | nindent 12 }}
+          resources:
+            requests: {cpu: 200m, memory: 512Mi}
+            limits: {memory: 1Gi}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          {{- if .Values.azureKeyVault.enabled }}
+          volumeMounts:
+            - {name: key-vault, mountPath: /mnt/secrets, readOnly: true}
+          {{- end }}
+      {{- end }}
+      containers:
+        - name: litellm
+          image: {{ include "llmgw.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["--config", "/app/config.yaml", "--port", "{{ .Values.service.port }}", "--num_workers", "{{ .Values.numWorkers }}"]
+          env:
+            {{- include "llmgw.env" . | nindent 12 }}
+            {{- if and .Values.migrations.enabled .Values.database.enabled }}
+            - name: DISABLE_SCHEMA_UPDATE   # the init container owns schema changes
+              value: "true"
+            {{- end }}
+            {{- if .Values.redis.enabled }}
+            - {name: REDIS_HOST, value: {{ .Values.redis.host | quote }}}
+            - {name: REDIS_PORT, value: {{ .Values.redis.port | quote }}}
+            - {name: REDIS_SSL, value: {{ .Values.redis.ssl | quote }}}
+            {{- if .Values.redis.passwordAuth }}
+            - name: REDIS_PASSWORD
+              valueFrom: {secretKeyRef: {name: {{ .Values.secrets.name }}, key: {{ .Values.secrets.keys.redisPassword }}}}
+            {{- end }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.service.port }}
+          startupProbe:
+            httpGet: {path: /health/liveliness, port: http}
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:               # checks the db too: a pod that can't reach postgres leaves the service
+            httpGet: {path: /health/readiness, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:                # process only. a db outage must not restart every pod
+            httpGet: {path: /health/liveliness, port: http}
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 4
+          lifecycle:
+            preStop:
+              sleep: {seconds: 10}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          volumeMounts:
+            - name: config
+              mountPath: /app/config.yaml
+              subPath: config.yaml
+            {{- if .Values.azureKeyVault.enabled }}
+            - name: key-vault
+              mountPath: /mnt/secrets
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: config
+          configMap:
+            name: litellm-config
+        {{- if .Values.azureKeyVault.enabled }}
+        # mounting the csi volume is what makes the driver sync key vault into the k8s secret
+        - name: key-vault
+          csi:
+            driver: secrets-store.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: litellm-key-vault
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- range . }}
+        - {{ toYaml . | nindent 10 | trim }}
+          labelSelector:
+            matchLabels:
+              {{- include "llmgw.selector" $ | nindent 14 }}
+        {{- end }}
+      {{- end }}

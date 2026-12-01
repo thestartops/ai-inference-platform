@@ -1,0 +1,5 @@
+endpointPicker:
+  logVerbosity: 4     # every pick in the log, so you can see which pod got which request
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {memory: 512Mi}

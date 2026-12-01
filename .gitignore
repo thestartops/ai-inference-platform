@@ -1,0 +1,23 @@
+# terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan*
+crash.log
+*_override.tf
+*.auto.tfvars
+# secrets and access
+*.kubeconfig
+.kubeconfig
+kubeconfig*
+.env
+*.pem
+*.key
+secrets/
+# generated
+out/
+__pycache__/
+
+# the global gitignore hides *.txt; this repo keeps its guide
+!README.txt

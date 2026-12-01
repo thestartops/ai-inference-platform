@@ -1,0 +1,224 @@
+# vllm chart: one model, served by vLLM, behind an InferencePool (charts/inference-pool).
+# these are the defaults. each environment overrides only what differs:
+#   environments/kind/vllm.yaml    simulator, no gpu
+#   environments/stage/vllm.yaml   1 x T4, quantised model
+#   environments/prod/vllm.yaml    A100, autoscaled, spread over zones
+#
+# request path: client -> api gateway (envoy) -> llm gateway (litellm) -> inference gateway (envoy)
+#               -> endpoint picker (llm-d) picks a pod -> THIS pod -> GPU
+#
+# every engine flag below was checked against the vLLM v0.34.0 source (engine/arg_utils.py,
+# entrypoints/common/cli_args.py) on 2026-12-01. a flag that is not in that list does not get passed.
+
+nameOverride: ""
+fullnameOverride: ""
+
+image:
+  repository: vllm/vllm-openai
+  tag: v0.34.0          # pinned. bump the tag and re-check every flag here together
+  digest: ""            # prod pins the digest too: a tag can be re-pushed, a digest cannot
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+model:
+  # the name clients and the llm gateway use in "model": "...". the inference pool and the
+  # alerts filter on it too, so changing it is a coordinated change, not a value tweak.
+  servedName: llama-3.1-8b-instruct
+
+  # where the weights come from:
+  #   huggingface  vLLM downloads them at start (needs internet and, for gated models, a token)
+  #   azureBlob    an init container copies a pinned copy from your storage account first.
+  #                prod uses this: no internet dependency, no rate limits, same bytes every time
+  source: huggingface
+
+  huggingface:
+    repo: meta-llama/Llama-3.1-8B-Instruct
+    # a commit sha, like an image digest for weights. empty = whatever main is today,
+    # which means two pods started a week apart can serve different weights.
+    revision: ""
+    # gated models (llama) need an accepted licence and a token. the secret is made out of band
+    # (or synced from key vault); never put the token in a values file.
+    tokenSecret:
+      name: hf-token
+      key: token
+
+  azureBlob:
+    account: ""                     # terraform output model_storage_account
+    container: models               # terraform output model_container
+    prefix: ""                      # folder inside the container, e.g. llama-3.1-8b-instruct/0e9e39f
+    # the copy runs as the pod's workload identity (Storage Blob Data Reader on the container),
+    # so there is no storage key or sas token anywhere.
+    cliImage: mcr.microsoft.com/azure-cli:2.94.0   # newest 2.9x tag on mcr, read 2026-12-01
+
+# vllm engine settings. names match the CLI flags (maxModelLen -> --max-model-len).
+engine:
+  port: 8000
+  dtype: auto                     # auto = what the model was trained in (bf16). T4 has no bf16: stage sets half
+  quantization: ""                # empty = read from the model config (an AWQ repo says awq on its own)
+  tensorParallelSize: 1           # GPUs per replica. 8B fits on one; 70B needs 2-4. the GPU request follows this
+  maxModelLen: 8192               # longest prompt + answer. vLLM refuses to start if one full-length request can't fit the KV cache
+  gpuMemoryUtilization: 0.90      # share of GPU memory vLLM takes for weights + activations + KV cache. what is left after weights is the KV cache
+  maxNumSeqs: 64                  # requests in one batch. more = more throughput, slower tokens per user, more KV cache needed
+  maxNumBatchedTokens: 8192       # tokens processed per engine step. caps how much one big prompt delays everyone's next token
+  enablePrefixCaching: true       # reuse KV for a shared prompt start (system prompt). the endpoint picker sends repeats to the pod that has it
+  enableChunkedPrefill: true      # cut a long prompt into steps so decoding of other requests keeps going
+  kvCacheDtype: auto              # fp8 halves KV memory on GPUs that support it (not T4)
+  enableLogRequests: false        # off: logs would carry prompts (user data). turn on only to debug, never in prod
+  disableUvicornAccessLog: true   # one log line per health probe and per request is noise at prod rates
+  toolCalling:
+    enabled: false                # --enable-auto-tool-choice; needed for agents that call tools
+    parser: llama3_json           # must match the model family
+  # anything else, as raw flags, e.g. ["--seed", "0"]. keep it empty in prod unless a flag is reviewed
+  extraArgs: []
+  # optional api key on the engine itself. the network policy already limits who can reach it;
+  # a key adds a second check. secret made out of band.
+  apiKeySecret:
+    enabled: false
+    name: vllm-api-key
+    key: key
+
+# kind only: llm-d-inference-sim speaks the same OpenAI API and the same vllm:* metrics, with no GPU
+# and no weights. it lets the whole path (gateways, picker, autoscaling, alerts) run on a laptop.
+# numbers it produces are simulated, never quote them as vLLM numbers.
+simulator:
+  enabled: false
+  image: ghcr.io/llm-d/llm-d-inference-sim:v1.2.0
+  args:
+    - --max-num-seqs=4
+    - --enable-kvcache
+    - --kv-cache-size=192
+    - --latency-calculator=per-token
+    - --prefill-overhead=100ms
+    - --prefill-time-per-token=5ms
+    - --inter-token-latency=50ms
+
+# replicas when autoscaling is off. with autoscaling on, keda owns the replica count and the
+# deployment leaves the field out, so helm and keda don't fight over it.
+replicaCount: 1
+
+# one GPU per tensor-parallel rank, set from engine.tensorParallelSize. cpu and memory are for the
+# server process, tokenizer and the weights passing through host memory while loading.
+resources:
+  requests:
+    cpu: "4"
+    memory: 24Gi
+  limits:
+    memory: 32Gi
+gpu:
+  enabled: true
+  resourceName: nvidia.com/gpu
+
+# where the weights land inside the pod.
+#   emptyDir  on the node's disk, gone with the pod. simple, and with azureBlob the copy is fast in-region
+#   pvc       survives restarts on the same pvc. ReadWriteOnce means one pod per pvc, so this suits 1 replica
+modelCache:
+  type: emptyDir
+  mountPath: /models
+  sizeLimit: 60Gi
+  pvc:
+    existingClaim: ""
+    storageClass: managed-csi-premium
+    size: 100Gi
+
+# shared memory for the engine's worker processes. tensor parallel needs a lot; docker's 64Mi default breaks it
+shm:
+  sizeLimit: 8Gi
+
+# a GPU pod takes minutes to be ready: node scale-up, image pull (about 11 GB), weight download, load
+# into GPU memory, warm-up. the startup probe gives it that time; liveness only starts after it passes.
+probes:
+  startup:
+    periodSeconds: 10
+    failureThreshold: 90          # 15 minutes
+  readiness:
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 3
+  liveness:
+    periodSeconds: 15
+    timeoutSeconds: 10            # a busy engine can answer /health slowly. a tight timeout kills healthy pods under load
+    failureThreshold: 6
+
+# graceful stop: the pod leaves the pool first (preStop sleep) so the picker stops sending to it,
+# then gets time for in-flight streams to finish before it is killed.
+lifecycle:
+  preStopSleepSeconds: 15
+terminationGracePeriodSeconds: 180
+
+# a rolling update must not take the only GPU away first. surge 1 needs a spare GPU node for a while;
+# on a single-GPU stage set maxSurge 0 / maxUnavailable 1 (or Recreate)
+updateStrategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxSurge: 1
+    maxUnavailable: 0
+
+# GPU nodes are tainted so nothing else lands there (terraform node pool: nvidia.com/gpu=present:NoSchedule)
+nodeSelector: {}
+tolerations:
+  - key: nvidia.com/gpu
+    operator: Exists
+    effect: NoSchedule
+affinity: {}
+topologySpreadConstraints: []
+priorityClassName: ""
+
+podLabels: {}
+podAnnotations: {}
+
+podSecurityContext:
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop: ["ALL"]
+
+serviceAccount:
+  create: true
+  name: vllm                      # matches the federated credential in terraform (system:serviceaccount:models:vllm)
+  # workload identity: the client id of the vllm identity (terraform output vllm_client_id)
+  workloadIdentityClientId: ""
+
+service:
+  type: ClusterIP
+  port: 8000
+
+# replicas from queue length, not CPU: a GPU engine shows ~100% GPU at any load, and CPU says nothing.
+# requests waiting in vLLM's queue is the signal that users are waiting.
+autoscaling:
+  enabled: false
+  minReplicas: 1
+  maxReplicas: 3
+  # per-replica target: keda adds a replica when waiting requests per replica go above this
+  waitingPerReplica: 5
+  prometheusAddress: http://kube-prometheus-stack-prometheus.monitoring.svc:9090
+  pollingInterval: 15
+  cooldownPeriod: 300             # scale-in only after 5 quiet minutes: a new GPU replica is expensive to bring back
+  scaleUpStabilizationSeconds: 0
+  scaleDownStabilizationSeconds: 300
+
+podDisruptionBudget:
+  enabled: false
+  maxUnavailable: 1               # node drains and upgrades take one replica at a time
+
+metrics:
+  serviceMonitor:
+    enabled: false
+    interval: 15s
+  prometheusRule:
+    enabled: false
+    # thresholds for the alerts in templates/prometheusrule.yaml
+    queueWaiting: 10              # requests waiting, summed over replicas, for 5 minutes
+    ttftP95Seconds: 2             # 95th percentile time to first token over 5 minutes
+    kvCacheUsage: 0.95            # KV cache nearly full for 10 minutes: preemptions follow
+
+# who may call the engine: the inference gateway's envoy pods, the endpoint picker (it reads
+# /metrics on every pod to choose), and prometheus. nothing else, not even the llm gateway directly.
+networkPolicy:
+  enabled: true
+  allowFrom:
+    - namespace: gateway          # inference gateway envoy pods
+    - namespace: monitoring
+  allowSameNamespace: true        # endpoint picker lives next to the model

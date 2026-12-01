@@ -1,0 +1,97 @@
+# api-gateway chart: what envoy gateway (the controller, installed from platform/) builds.
+#
+#   internet --> azure load balancer --> [edge gateway: envoy]  TLS, size and time limits, coarse rate limit
+#                                          --> litellm (llm gateway, charts/llm-gateway)
+#                                                --> [inference gateway: envoy, internal only] --> endpoint picker --> vllm pod
+#
+# two gateways, two envoy fleets: the public one is sized and locked down for the internet; the
+# internal one only ever sees litellm and does model-aware routing (InferencePool).
+#
+# who owns what: the platform owns these gateways and their policies; each app owns its HTTPRoute
+# (litellm's route is in charts/llm-gateway, each model's route in charts/inference-pool).
+# allowedNamespaces below is the contract between the two.
+#
+# api versions: gateway.networking.k8s.io/v1, gateway.envoyproxy.io/v1alpha1 (envoy gateway v1.10.0).
+
+gatewayClassName: eg
+createGatewayClass: true          # cluster scoped: exactly one release per cluster creates it
+
+edge:
+  enabled: true
+  # public host name. the certificate is issued for it, and clients must use it
+  hostname: llm.example.com
+  tls:
+    secretName: edge-tls
+    # cert-manager issues and renews the certificate (annotation on the gateway). empty = bring your own secret
+    clusterIssuer: letsencrypt
+  # namespaces allowed to attach routes to the edge
+  allowedNamespaces: [llm-gateway]
+  service:
+    type: LoadBalancer
+    # Local keeps the client's real IP (needed for the IP allowlist and logs). azure's load balancer then
+    # health-checks each node and only sends traffic to nodes that run an envoy pod
+    externalTrafficPolicy: Local
+    annotations: {}
+  replicas: 2
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 6
+    cpuTarget: 60
+  resources:
+    requests: {cpu: 500m, memory: 512Mi}
+    limits: {memory: 1Gi}
+  pdbMinAvailable: 1
+  # graceful shutdown: an envoy pod being replaced keeps serving open streams this long
+  drainTimeout: 300s
+  # client side limits (ClientTrafficPolicy)
+  client:
+    requestReceivedTimeout: 30s   # the whole request must arrive within this. stops slow-upload attacks
+    idleTimeout: 300s             # an open connection with nothing moving. above the longest stream gap
+    bufferLimit: 4Mi              # biggest request body envoy accepts. long prompts are big; images bigger
+    connectionLimit: 20000        # per envoy pod
+  # backend side (BackendTrafficPolicy, applies to every route on the edge)
+  backend:
+    # local = counted per envoy pod. a guard against floods, not the per-team limit: litellm does that
+    rateLimit:
+      requestsPerSecond: 500
+    circuitBreaker:
+      maxConnections: 4096
+      maxPendingRequests: 1024
+      maxParallelRequests: 4096
+  # empty = open to the internet (the llm gateway still checks a key on every request).
+  # set CIDRs to allow only those clients (an office, a partner, your apps' NAT IPs)
+  allowedClientCIDRs: []
+
+inference:
+  enabled: true
+  # the in-cluster service name litellm calls: http://<serviceName>.<namespace>.svc.cluster.local
+  serviceName: inference
+  allowedNamespaces: [models]
+  replicas: 2
+  autoscaling:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 6
+    cpuTarget: 60
+  resources:
+    requests: {cpu: 500m, memory: 512Mi}
+    limits: {memory: 1Gi}
+  pdbMinAvailable: 1
+  drainTimeout: 300s
+
+logLevel: warn
+
+# where envoy pods run (both fleets). prod spreads them over zones
+nodeSelector: {}
+tolerations: []
+topologySpreadConstraints: []
+
+# certificate issuer, cluster wide. one release creates it.
+#   selfSigned   kind: a throwaway CA, curl -k
+#   acme         stage/prod: let's encrypt, http-01 answered through the edge gateway's port 80
+issuer:
+  create: true
+  name: letsencrypt
+  type: acme
+  acmeServer: https://acme-v02.api.letsencrypt.org/directory

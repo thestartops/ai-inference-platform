@@ -1,0 +1,16 @@
+# stage: one replica, no redis (limits are per pod, and there is one pod). keys and the database
+# url come from key vault. values filled from terraform at deploy time:
+#   serviceAccount.workloadIdentityClientId <- litellm_client_id
+#   azureKeyVault.name / azureKeyVault.tenantId <- key_vault_name / tenant_id
+replicaCount: 1
+azureKeyVault:
+  enabled: true
+redis:
+  enabled: false
+podDisruptionBudget:
+  enabled: false
+nodeSelector: {workload: apps}
+route:
+  hostnames: [llm-stage.example.com]   # your stage host name
+metrics:
+  serviceMonitor: {enabled: true}

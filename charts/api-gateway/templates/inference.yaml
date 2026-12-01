@@ -1,0 +1,32 @@
+{{- if .Values.inference.enabled }}
+{{- $i := .Values.inference }}
+{{ include "apigw.envoyproxy" (dict "root" . "name" "inference" "v" $i "svc" (dict "name" $i.serviceName "type" "ClusterIP")) }}
+---
+# internal only: a ClusterIP service, no listener on the internet. the routes on it point at
+# InferencePools, so envoy asks each pool's endpoint picker which pod gets the request.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: inference
+  labels:
+    {{- include "apigw.labels" . | nindent 4 }}
+spec:
+  gatewayClassName: {{ .Values.gatewayClassName }}
+  infrastructure:
+    parametersRef:
+      group: gateway.envoyproxy.io
+      kind: EnvoyProxy
+      name: inference
+  listeners:
+    - name: http
+      protocol: HTTP
+      port: 80
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values: {{ toJson $i.allowedNamespaces }}
+{{- end }}

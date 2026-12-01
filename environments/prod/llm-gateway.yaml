@@ -1,0 +1,55 @@
+# prod: three or more replicas over three zones, shared counters in azure managed redis, keys and
+# database url from key vault. values filled from terraform at deploy time:
+#   serviceAccount.workloadIdentityClientId      <- litellm_client_id
+#   azureKeyVault.name / azureKeyVault.tenantId  <- key_vault_name / tenant_id
+#   redis.host / redis.port                      <- redis_hostname / redis_port
+image:
+  tag: v1.111.0
+  digest: sha256:ce00096d012719d58c52cecfa373f7c6256dd1b0ff08f6fa607e10e9628f1f46   # read in POC 7, 2026-11-29
+
+azureKeyVault:
+  enabled: true
+  objects:
+    litellm-master-key: master-key
+    litellm-salt-key: salt-key
+    litellm-database-url: database-url
+    litellm-redis-password: redis-password
+
+redis:
+  enabled: true
+  port: 10000                 # azure managed redis listens on 10000, tls only
+  ssl: true
+  passwordAuth: true
+
+database:
+  connectionPoolLimit: 10     # 10 pods max x 10 = 100, under GP_Standard_D2ds_v5's connection limit
+
+autoscaling:
+  enabled: true
+  minReplicas: 3
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 70
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 2
+
+resources:
+  requests: {cpu: "1", memory: 2Gi}
+  limits: {memory: 3Gi}
+
+nodeSelector: {workload: apps}
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: topology.kubernetes.io/zone
+    whenUnsatisfiable: DoNotSchedule
+
+route:
+  hostnames: [llm.example.com]          # your prod host name
+
+metrics:
+  serviceMonitor: {enabled: true}
+
+# to add a fallback when the self-hosted model is down or saturated, add a second model_name here
+# (for example an azure openai deployment, key from key vault) and in litellm_settings:
+#   fallbacks: [{"llama-3.1-8b-instruct": ["<that model_name>"]}]
+# not on by default: it sends prompts outside the cluster, which is a data decision, not a config one.

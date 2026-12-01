@@ -1,0 +1,238 @@
+{{- $e := .Values.engine -}}
+{{- if not (has .Values.model.source (list "huggingface" "azureBlob")) }}
+{{- fail "model.source must be huggingface or azureBlob" }}
+{{- end }}
+{{- if and (eq .Values.model.source "azureBlob") (not .Values.simulator.enabled) (or (not .Values.model.azureBlob.account) (not .Values.model.azureBlob.prefix)) }}
+{{- fail "model.source=azureBlob needs model.azureBlob.account and model.azureBlob.prefix" }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "vllm.fullname" . }}
+  labels:
+    {{- include "vllm.labels" . | nindent 4 }}
+spec:
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ .Values.replicaCount }}
+  {{- end }}
+  revisionHistoryLimit: 5
+  strategy:
+    {{- toYaml .Values.updateStrategy | nindent 4 }}
+  selector:
+    matchLabels:
+      {{- include "vllm.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "vllm.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- if .Values.serviceAccount.workloadIdentityClientId }}
+        azure.workload.identity/use: "true"
+        {{- end }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ .Values.serviceAccount.name }}
+      automountServiceAccountToken: {{ eq .Values.model.source "azureBlob" }}
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      {{- with .Values.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- if and (eq .Values.model.source "azureBlob") (not .Values.simulator.enabled) }}
+      initContainers:
+        # copies the pinned weights from blob storage into the cache volume before vllm starts.
+        # skips the copy when the folder is already complete (pvc cache, pod restart).
+        - name: fetch-weights
+          image: {{ .Values.model.azureBlob.cliImage }}
+          command: ["/bin/sh", "-ec"]
+          args:
+            - |
+              dest="{{ include "vllm.modelRef" . }}"
+              if [ -f "$dest/.complete" ]; then echo "weights already here: $dest"; exit 0; fi
+              az login --service-principal -u "$AZURE_CLIENT_ID" -t "$AZURE_TENANT_ID" \
+                --federated-token "$(cat "$AZURE_FEDERATED_TOKEN_FILE")" --allow-no-subscriptions --output none
+              mkdir -p "$dest"
+              az storage blob download-batch --auth-mode login \
+                --account-name "{{ .Values.model.azureBlob.account }}" \
+                --source "{{ .Values.model.azureBlob.container }}" \
+                --pattern "{{ .Values.model.azureBlob.prefix }}/*" \
+                --destination "$dest.tmp" --max-connections 16 --output none
+              mv "$dest.tmp/{{ .Values.model.azureBlob.prefix }}"/* "$dest"/ && rm -rf "$dest.tmp"
+              touch "$dest/.complete"
+          resources:
+            requests: {cpu: "1", memory: 1Gi}
+            limits: {memory: 2Gi}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          volumeMounts:
+            - name: model-cache
+              mountPath: {{ .Values.modelCache.mountPath }}
+      {{- end }}
+      containers:
+        - name: engine
+          image: {{ include "vllm.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- if .Values.simulator.enabled }}
+          args:
+            - --model={{ .Values.model.servedName }}
+            - --served-model-name={{ .Values.model.servedName }}
+            - --port={{ $e.port }}
+            {{- range .Values.simulator.args }}
+            - {{ . }}
+            {{- end }}
+          {{- else }}
+          command: ["vllm", "serve"]
+          args:
+            - {{ include "vllm.modelRef" . | quote }}
+            - --served-model-name={{ .Values.model.servedName }}
+            - --host=0.0.0.0
+            - --port={{ $e.port }}
+            - --dtype={{ $e.dtype }}
+            {{- with $e.quantization }}
+            - --quantization={{ . }}
+            {{- end }}
+            - --tensor-parallel-size={{ $e.tensorParallelSize }}
+            - --max-model-len={{ $e.maxModelLen }}
+            - --gpu-memory-utilization={{ $e.gpuMemoryUtilization }}
+            - --max-num-seqs={{ $e.maxNumSeqs }}
+            - --max-num-batched-tokens={{ $e.maxNumBatchedTokens }}
+            - {{ ternary "--enable-prefix-caching" "--no-enable-prefix-caching" $e.enablePrefixCaching }}
+            - {{ ternary "--enable-chunked-prefill" "--no-enable-chunked-prefill" $e.enableChunkedPrefill }}
+            - --kv-cache-dtype={{ $e.kvCacheDtype }}
+            {{- if and (eq .Values.model.source "huggingface") .Values.model.huggingface.revision }}
+            - --revision={{ .Values.model.huggingface.revision }}
+            {{- end }}
+            {{- if $e.enableLogRequests }}
+            - --enable-log-requests
+            {{- end }}
+            {{- if $e.disableUvicornAccessLog }}
+            - --disable-uvicorn-access-log
+            {{- end }}
+            {{- if $e.toolCalling.enabled }}
+            - --enable-auto-tool-choice
+            - --tool-call-parser={{ $e.toolCalling.parser }}
+            {{- end }}
+            {{- if $e.apiKeySecret.enabled }}
+            - --api-key=$(VLLM_API_KEY)
+            {{- end }}
+            {{- range $e.extraArgs }}
+            - {{ . | quote }}
+            {{- end }}
+          {{- end }}
+          env:
+            {{- if .Values.simulator.enabled }}
+            - name: POD_IP                # the simulator's kv cache needs it
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            {{- else }}
+            - name: HF_HOME               # hub downloads land on the cache volume, not the container layer
+              value: {{ .Values.modelCache.mountPath }}/hf
+            - name: VLLM_NO_USAGE_STATS   # no usage reports sent out of the cluster
+              value: "1"
+            {{- if eq .Values.model.source "huggingface" }}
+            - name: HF_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.model.huggingface.tokenSecret.name }}
+                  key: {{ .Values.model.huggingface.tokenSecret.key }}
+                  optional: true          # public models need no token
+            {{- else }}
+            - name: HF_HUB_OFFLINE        # weights are local: never reach out to the hub at runtime
+              value: "1"
+            {{- end }}
+            {{- if $e.apiKeySecret.enabled }}
+            - name: VLLM_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $e.apiKeySecret.name }}
+                  key: {{ $e.apiKeySecret.key }}
+            {{- end }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: {{ $e.port }}
+          startupProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: {{ .Values.probes.startup.periodSeconds }}
+            failureThreshold: {{ .Values.probes.startup.failureThreshold }}
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: {{ .Values.probes.readiness.periodSeconds }}
+            timeoutSeconds: {{ .Values.probes.readiness.timeoutSeconds }}
+            failureThreshold: {{ .Values.probes.readiness.failureThreshold }}
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: {{ .Values.probes.liveness.periodSeconds }}
+            timeoutSeconds: {{ .Values.probes.liveness.timeoutSeconds }}
+            failureThreshold: {{ .Values.probes.liveness.failureThreshold }}
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: {{ .Values.lifecycle.preStopSleepSeconds }}
+          resources:
+            requests:
+              {{- toYaml .Values.resources.requests | nindent 14 }}
+              {{- if and .Values.gpu.enabled (not .Values.simulator.enabled) }}
+              {{ .Values.gpu.resourceName }}: {{ $e.tensorParallelSize }}
+              {{- end }}
+            limits:
+              {{- toYaml .Values.resources.limits | nindent 14 }}
+              {{- if and .Values.gpu.enabled (not .Values.simulator.enabled) }}
+              {{ .Values.gpu.resourceName }}: {{ $e.tensorParallelSize }}
+              {{- end }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          {{- if not .Values.simulator.enabled }}
+          volumeMounts:
+            - name: model-cache
+              mountPath: {{ .Values.modelCache.mountPath }}
+            - name: shm
+              mountPath: /dev/shm
+          {{- end }}
+      {{- if not .Values.simulator.enabled }}
+      volumes:
+        - name: model-cache
+          {{- if eq .Values.modelCache.type "pvc" }}
+          persistentVolumeClaim:
+            claimName: {{ .Values.modelCache.pvc.existingClaim | default (printf "%s-cache" (include "vllm.fullname" .)) }}
+          {{- else }}
+          emptyDir:
+            sizeLimit: {{ .Values.modelCache.sizeLimit }}
+          {{- end }}
+        - name: shm
+          emptyDir:
+            medium: Memory
+            sizeLimit: {{ .Values.shm.sizeLimit }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- range . }}
+        - {{ toYaml . | nindent 10 | trim }}
+          labelSelector:
+            matchLabels:
+              {{- include "vllm.selectorLabels" $ | nindent 14 }}
+        {{- end }}
+      {{- end }}

@@ -1,0 +1,6 @@
+{{ .Values.model.servedName }} is served by {{ include "vllm.fullname" . }} in {{ .Release.Namespace }}{{ if .Values.simulator.enabled }} (SIMULATOR, no real model){{ end }}.
+a GPU replica can take 5-15 minutes to become ready (node, image, weights). watch it:
+  kubectl -n {{ .Release.Namespace }} get pods -l inference.platform/model={{ .Values.model.servedName | replace "." "-" }} -w
+check it directly, bypassing the gateways:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "vllm.fullname" . }} 8000:{{ .Values.service.port }}
+  curl -s localhost:8000/v1/models

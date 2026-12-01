@@ -1,0 +1,32 @@
+edge:
+  hostname: llm.example.com            # point a dns A record at the edge service's public ip
+  tls:
+    clusterIssuer: letsencrypt
+  autoscaling:
+    enabled: true
+    minReplicas: 3
+    maxReplicas: 10
+    cpuTarget: 60
+  pdbMinAvailable: 2
+  resources:
+    requests: {cpu: "1", memory: 1Gi}
+    limits: {memory: 2Gi}
+  backend:
+    rateLimit:
+      requestsPerSecond: 1000          # per envoy pod; 3 pods = 3000 rps before envoy says 429
+  # allowedClientCIDRs: [x.x.x.x/32]   # set to your apps' egress IPs if this is not a public API
+inference:
+  autoscaling:
+    enabled: true
+    minReplicas: 3
+    maxReplicas: 10
+    cpuTarget: 60
+  pdbMinAvailable: 2
+nodeSelector: {workload: apps}
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: topology.kubernetes.io/zone
+    whenUnsatisfiable: ScheduleAnyway
+issuer:
+  name: letsencrypt
+  type: acme

@@ -1,0 +1,136 @@
+{{- if .Values.edge.enabled }}
+{{- $e := .Values.edge }}
+{{- $svc := dict "name" "edge" "type" $e.service.type }}
+{{- if eq $e.service.type "LoadBalancer" }}{{ $_ := set $svc "externalTrafficPolicy" $e.service.externalTrafficPolicy }}{{ end }}
+{{- with $e.service.annotations }}{{ $_ := set $svc "annotations" . }}{{ end }}
+{{ include "apigw.envoyproxy" (dict "root" . "name" "edge" "v" $e "svc" $svc) }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: edge
+  labels:
+    {{- include "apigw.labels" . | nindent 4 }}
+  {{- with $e.tls.clusterIssuer }}
+  annotations:
+    cert-manager.io/cluster-issuer: {{ . }}
+  {{- end }}
+spec:
+  gatewayClassName: {{ .Values.gatewayClassName }}
+  infrastructure:
+    parametersRef:
+      group: gateway.envoyproxy.io
+      kind: EnvoyProxy
+      name: edge
+  listeners:
+    # port 80 only redirects to https (and answers let's encrypt's http-01 check, which cert-manager
+    # attaches here with a more specific route)
+    - name: http
+      protocol: HTTP
+      port: 80
+      hostname: {{ $e.hostname | quote }}
+      allowedRoutes:
+        namespaces:
+          from: Same
+    - name: https
+      protocol: HTTPS
+      port: 443
+      hostname: {{ $e.hostname | quote }}
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: {{ $e.tls.secretName }}
+      allowedRoutes:
+        namespaces:
+          from: Selector
+          selector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values: {{ toJson $e.allowedNamespaces }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: edge-https-redirect
+  labels:
+    {{- include "apigw.labels" . | nindent 4 }}
+spec:
+  parentRefs:
+    - name: edge
+      sectionName: http
+  rules:
+    - filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            statusCode: 301
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: ClientTrafficPolicy
+metadata:
+  name: edge
+  labels:
+    {{- include "apigw.labels" . | nindent 4 }}
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: edge
+  timeout:
+    http:
+      requestReceivedTimeout: {{ $e.client.requestReceivedTimeout }}
+      idleTimeout: {{ $e.client.idleTimeout }}
+  connection:
+    bufferLimit: {{ $e.client.bufferLimit }}
+    connectionLimit:
+      value: {{ $e.client.connectionLimit }}
+  headers:
+    # headers with "_" can be read as "-" by some backends: a way to smuggle a header past a check
+    withUnderscoresAction: RejectRequest
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: edge
+  labels:
+    {{- include "apigw.labels" . | nindent 4 }}
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: edge
+  rateLimit:
+    type: Local
+    local:
+      rules:
+        - limit:
+            requests: {{ $e.backend.rateLimit.requestsPerSecond }}
+            unit: Second
+  circuitBreaker:
+    maxConnections: {{ $e.backend.circuitBreaker.maxConnections }}
+    maxPendingRequests: {{ $e.backend.circuitBreaker.maxPendingRequests }}
+    maxParallelRequests: {{ $e.backend.circuitBreaker.maxParallelRequests }}
+{{- if $e.allowedClientCIDRs }}
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata:
+  name: edge-allowlist
+  labels:
+    {{- include "apigw.labels" . | nindent 4 }}
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: Gateway
+      name: edge
+  authorization:
+    defaultAction: Deny
+    rules:
+      - name: allowed-clients
+        action: Allow
+        principal:
+          clientCIDRs: {{ toJson $e.allowedClientCIDRs }}
+{{- end }}
+{{- end }}

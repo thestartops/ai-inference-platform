@@ -1,0 +1,25 @@
+{{- if .Values.issuer.create }}
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: {{ .Values.issuer.name }}
+  labels:
+    {{- include "apigw.labels" . | nindent 4 }}
+spec:
+  {{- if eq .Values.issuer.type "selfSigned" }}
+  selfSigned: {}
+  {{- else }}
+  acme:
+    server: {{ .Values.issuer.acmeServer }}
+    privateKeySecretRef:
+      name: {{ .Values.issuer.name }}-account
+    solvers:
+      - http01:
+          gatewayHTTPRoute:
+            parentRefs:
+              - name: edge
+                namespace: {{ .Release.Namespace }}
+                kind: Gateway
+                sectionName: http
+  {{- end }}
+{{- end }}

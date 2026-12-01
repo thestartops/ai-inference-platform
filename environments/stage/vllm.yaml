@@ -1,0 +1,68 @@
+# stage: the cheapest real copy of prod. one T4 (16 GB) on a spot node, so the model is the 4-bit
+# AWQ build of the same Llama 3.1 8B Instruct. it serves under the SAME name as prod, so the
+# gateway config, routes and clients are identical; only this file knows it is smaller.
+# stage numbers (tokens/s, time to first token) are T4 numbers: never quote them as prod capacity.
+#
+# values filled at deploy time from terraform (scripts/infra-values.sh), not written here:
+#   model.azureBlob.account                    <- model_storage_account
+#   serviceAccount.workloadIdentityClientId    <- vllm_client_id
+
+model:
+  servedName: llama-3.1-8b-instruct
+  source: azureBlob
+  azureBlob:
+    container: models
+    # uploaded once with scripts/upload-weights.sh from hugging-quants/Meta-Llama-3.1-8B-Instruct-AWQ-INT4
+    # at a pinned commit; the folder name carries the commit so a new upload never overwrites a served one
+    prefix: llama-3.1-8b-instruct-awq/db1f81a
+
+engine:
+  dtype: half                 # T4 (compute 7.5) has no bf16
+  quantization: awq           # the marlin awq kernels need compute 8.0+; plain awq runs on a T4
+  maxModelLen: 4096           # 8B AWQ weights ~5.4 GB; what is left of 16 GB is KV cache. 4k keeps room for ~16 sequences
+  gpuMemoryUtilization: 0.90
+  maxNumSeqs: 16
+  maxNumBatchedTokens: 4096
+  enablePrefixCaching: true
+  enableChunkedPrefill: true
+  kvCacheDtype: auto          # no fp8 on a T4
+  toolCalling:
+    enabled: true
+    parser: llama3_json
+
+# NC4as_T4_v3: 4 vCPU, 28 GiB. leave room for the kubelet and the device plugin
+resources:
+  requests: {cpu: "3", memory: 16Gi}
+  limits: {memory: 24Gi}
+
+replicaCount: 1
+autoscaling:
+  enabled: false              # the gpu pool max is 1 node: nothing to scale to
+# one GPU node: a surge pod would wait forever for a second GPU. stop the old pod first
+updateStrategy:
+  type: RollingUpdate
+  rollingUpdate: {maxSurge: 0, maxUnavailable: 1}
+
+modelCache:
+  type: emptyDir
+  sizeLimit: 20Gi
+shm:
+  sizeLimit: 2Gi
+
+nodeSelector:
+  workload: inference
+  gpu: t4
+tolerations:
+  - {key: nvidia.com/gpu, operator: Exists, effect: NoSchedule}
+  # azure puts this taint on every spot node by itself
+  - {key: kubernetes.azure.com/scalesetpriority, operator: Equal, value: spot, effect: NoSchedule}
+
+podDisruptionBudget:
+  enabled: false              # one replica: a pdb would block node drains and spot handling
+metrics:
+  serviceMonitor: {enabled: true}
+  prometheusRule:
+    enabled: true
+    queueWaiting: 8
+    ttftP95Seconds: 4         # a T4 is slower: alert on stage's own normal, not prod's
+    kvCacheUsage: 0.95

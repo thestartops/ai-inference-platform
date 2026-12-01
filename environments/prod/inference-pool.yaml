@@ -1,0 +1,10 @@
+modelName: llama-3.1-8b-instruct
+vllmRelease: vllm-llama
+pool:
+  failureMode: FailOpen       # picker down = envoy picks pods itself for a while, instead of an outage
+endpointPicker:
+  logVerbosity: 2
+  resources:
+    requests: {cpu: "1", memory: 1Gi}
+    limits: {memory: 2Gi}
+  nodeSelector: {workload: apps}

@@ -1,0 +1,8 @@
+crds:
+  enabled: true
+# lets cert-manager answer http-01 through a Gateway (it adds a temporary HTTPRoute) and read the
+# cert-manager.io/cluster-issuer annotation on Gateways
+config:
+  apiVersion: controller.config.cert-manager.io/v1alpha1
+  kind: ControllerConfiguration
+  enableGatewayAPI: true

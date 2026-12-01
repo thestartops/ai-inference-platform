@@ -1,0 +1,12 @@
+alertmanager: {enabled: true}
+grafana: {enabled: true}
+prometheus:
+  prometheusSpec:
+    retention: 7d
+    nodeSelector: {workload: apps}
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: managed-csi
+          accessModes: [ReadWriteOnce]
+          resources: {requests: {storage: 20Gi}}

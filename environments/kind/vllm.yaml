@@ -1,0 +1,30 @@
+# kind: the simulator stands in for vLLM (no GPU on a laptop). everything around it is real:
+# the pool, the picker, both gateways, keda reading the queue metric, the alerts.
+simulator:
+  enabled: true
+gpu:
+  enabled: false
+replicaCount: 2
+resources:
+  requests: {cpu: 50m, memory: 64Mi}
+  limits: {memory: 256Mi}
+tolerations: []
+probes:
+  startup: {periodSeconds: 2, failureThreshold: 30}
+  readiness: {periodSeconds: 2, timeoutSeconds: 2, failureThreshold: 3}
+  liveness: {periodSeconds: 10, timeoutSeconds: 3, failureThreshold: 3}
+lifecycle:
+  preStopSleepSeconds: 2
+terminationGracePeriodSeconds: 10
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 4
+  waitingPerReplica: 2
+  cooldownPeriod: 60
+  scaleDownStabilizationSeconds: 60
+podDisruptionBudget:
+  enabled: true
+metrics:
+  serviceMonitor: {enabled: true}
+  prometheusRule: {enabled: true}

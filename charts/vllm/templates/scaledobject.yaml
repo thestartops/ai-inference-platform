@@ -1,0 +1,48 @@
+{{- if .Values.autoscaling.enabled }}
+{{- $a := .Values.autoscaling }}
+# keda turns this into an HPA. the HPA divides the query result by the target, so
+# replicas = ceil(total waiting / waitingPerReplica), between min and max.
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{ include "vllm.fullname" . }}
+  labels:
+    {{- include "vllm.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef:
+    name: {{ include "vllm.fullname" . }}
+  minReplicaCount: {{ $a.minReplicas }}
+  maxReplicaCount: {{ $a.maxReplicas }}
+  pollingInterval: {{ $a.pollingInterval }}
+  cooldownPeriod: {{ $a.cooldownPeriod }}
+  # if prometheus is down keda can't read the queue. hold the current size instead of dropping to min
+  fallback:
+    failureThreshold: 3
+    replicas: {{ $a.minReplicas }}
+    behavior: currentReplicasIfHigher
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleUp:
+          stabilizationWindowSeconds: {{ $a.scaleUpStabilizationSeconds }}
+          policies:
+            - type: Pods
+              value: 2
+              periodSeconds: 60
+        scaleDown:
+          stabilizationWindowSeconds: {{ $a.scaleDownStabilizationSeconds }}
+          policies:
+            - type: Pods
+              value: 1
+              periodSeconds: 120
+  triggers:
+    - type: prometheus
+      metricType: AverageValue
+      metadata:
+        serverAddress: {{ $a.prometheusAddress }}
+        # waiting = requests queued inside vllm, not yet in a batch. ignoreNullValues=false makes a
+        # missing series an error (fallback above) instead of a silent zero
+        query: sum(vllm:num_requests_waiting{namespace="{{ .Release.Namespace }}",model_name="{{ .Values.model.servedName }}"})
+        threshold: {{ $a.waitingPerReplica | quote }}
+        ignoreNullValues: "false"
+{{- end }}

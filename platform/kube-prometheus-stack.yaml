@@ -1,0 +1,8 @@
+# pick up every ServiceMonitor and PrometheusRule in the cluster, not only ones labelled with this
+# release. without these, the charts' monitors exist and nothing scrapes them.
+prometheus:
+  prometheusSpec:
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    retention: 15d

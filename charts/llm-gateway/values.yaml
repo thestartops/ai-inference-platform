@@ -1,0 +1,159 @@
+# llm-gateway chart: LiteLLM proxy. the one place that knows who is calling and what they may use.
+#
+#   api gateway (envoy, public) --/v1/*--> THIS (litellm) --/<model>/v1/*--> inference gateway --> vllm
+#
+# what it does that envoy can't: reads the OpenAI body, checks the team's virtual key, its budget and
+# its requests/tokens per minute, maps the public model name to backends, retries or falls back to
+# another backend, and writes tokens and cost per key to postgres (chargeback).
+#
+# checked against the v1.111.0 image on 2026-12-01: every setting name below exists in its package,
+# the image's entrypoint has a "migrations" component, health paths are /health/liveliness and
+# /health/readiness. POC 7 ran this version with postgres, redis and two backends.
+
+image:
+  repository: ghcr.io/berriai/litellm
+  tag: v1.111.0
+  # read in POC 7 on 2026-11-29. prod sets it; a tag can be re-pushed
+  digest: ""
+  pullPolicy: IfNotPresent
+
+replicaCount: 2
+
+serviceAccount:
+  name: litellm                   # matches the federated credential in terraform (system:serviceaccount:llm-gateway:litellm)
+  workloadIdentityClientId: ""    # terraform output litellm_client_id (needed for key vault)
+
+# secrets the proxy reads. one k8s secret, made one of two ways:
+#   kind:        scripts/deploy.sh creates it with random values
+#   stage/prod:  synced from key vault by the secrets-store csi driver (azureKeyVault below)
+secrets:
+  name: litellm-secrets
+  keys:
+    masterKey: master-key         # admin key: creates team keys. never given to an app
+    saltKey: salt-key             # encrypts provider credentials stored in the db. set once, never change it:
+                                  # a new salt makes every stored credential unreadable
+    databaseUrl: database-url     # postgresql://...  (terraform writes it to key vault as litellm-database-url)
+    redisPassword: redis-password # only read when redis.enabled and redis.passwordAuth
+
+azureKeyVault:
+  enabled: false
+  name: ""                        # terraform output key_vault_name
+  tenantId: ""                    # terraform output tenant_id
+  # key vault secret name -> key inside the k8s secret above
+  objects:
+    litellm-master-key: master-key
+    litellm-salt-key: salt-key
+    litellm-database-url: database-url
+
+# postgres: keys, teams, budgets and spend logs live here. without it litellm runs, but only with
+# the master key: no team keys, no budgets. prod uses azure postgres flexible server (terraform)
+database:
+  enabled: true
+  connectionPoolLimit: 10         # per pod. pods x limit must stay under the server's max_connections
+  # keep serving with the keys already cached in memory if postgres is briefly down. the trade:
+  # a key revoked during the outage still works until the db is back
+  allowRequestsOnDbUnavailable: true
+
+# schema changes run in an init container (the image's "migrations" component), and the proxy itself
+# starts with DISABLE_SCHEMA_UPDATE=true. not a helm pre-install hook job: a hook runs before the
+# release's service account and key vault secret exist, so on a fresh install it can't start.
+migrations:
+  enabled: true
+
+# redis: shared counters. with more than one replica, per-key rpm/tpm limits and backend cooldowns are
+# counted per pod unless redis is on (POC 7 measured this: 3 pods = 3x the limit)
+redis:
+  enabled: false
+  host: ""                        # terraform output redis_hostname
+  port: 6379
+  ssl: false
+  passwordAuth: false
+
+# the litellm config file, written as-is into a configmap. litellm resolves os.environ/NAME at start.
+# a change here changes the pod template checksum, so pods roll.
+config:
+  model_list:
+    # the name teams send. one model_name can have several entries: litellm spreads load and fails over
+    - model_name: llama-3.1-8b-instruct
+      litellm_params:
+        # hosted_vllm/ = an OpenAI-compatible vLLM server. the part after / is the name vllm serves
+        model: hosted_vllm/llama-3.1-8b-instruct
+        # the inference gateway route for this model (charts/inference-pool route.pathPrefix)
+        api_base: http://inference.gateway.svc.cluster.local/llama-3.1-8b-instruct/v1
+        api_key: none
+        timeout: 280              # below the inference route's 300s, so litellm reports the timeout, not envoy
+        stream_timeout: 30        # no first chunk in 30s on a stream = treat as failed and retry
+      model_info:
+        id: llama-8b-selfhosted
+  router_settings:
+    routing_strategy: simple-shuffle
+    num_retries: 1                # a 5xx or timeout is tried once more (on another entry if there is one)
+    allowed_fails: 3              # failures in a minute before a backend is rested
+    cooldown_time: 30
+  litellm_settings:
+    callbacks: ["prometheus"]     # /metrics: requests, tokens, spend, latency per key, team and model
+    require_auth_for_metrics_endpoint: false   # network policy limits /metrics to the monitoring namespace
+    drop_params: true             # silently drop OpenAI params the backend doesn't support instead of 400
+    request_timeout: 290
+    turn_off_message_logging: true  # no prompts or answers in logs or callbacks: they are user data
+  general_settings:
+    master_key: os.environ/LITELLM_MASTER_KEY
+    store_prompts_in_spend_logs: false
+    proxy_batch_write_at: 10      # spend rows are written in batches every 10s, not on every request
+
+# one uvicorn worker per pod; scale with pods. per-pod metrics stay simple and HPA sees real load
+numWorkers: 1
+
+resources:
+  requests: {cpu: 500m, memory: 1Gi}
+  limits: {memory: 2Gi}
+
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 70   # the proxy is CPU bound (json, tokens counting), unlike the engine
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+# the proxy is stateless (state is in postgres/redis): spread it so one node or zone loss keeps it up
+topologySpreadConstraints: []
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+service:
+  port: 4000
+
+# public route on the api gateway. only the inference paths are exposed; the admin api and ui
+# (/key/*, /team/*, /ui) stay inside the cluster, reached with port-forward and the master key.
+route:
+  enabled: true
+  gatewayName: edge
+  gatewayNamespace: gateway
+  hostnames: []                   # empty = any host the gateway listener accepts
+  paths:
+    - /v1/chat/completions
+    - /v1/completions
+    - /v1/embeddings
+    - /v1/models
+  requestTimeout: 300s
+
+metrics:
+  serviceMonitor:
+    enabled: false
+    interval: 30s
+
+networkPolicy:
+  enabled: true
+  allowFrom:
+    - namespace: gateway          # api gateway envoy pods
+    - namespace: monitoring
+
+podSecurityContext:
+  seccompProfile: {type: RuntimeDefault}
+securityContext:
+  allowPrivilegeEscalation: false
+  capabilities: {drop: ["ALL"]}

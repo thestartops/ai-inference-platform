@@ -1,0 +1,10 @@
+# kind: operator + one small prometheus. no grafana, alertmanager or node exporter (laptop memory)
+grafana: {enabled: false}
+alertmanager: {enabled: false}
+nodeExporter: {enabled: false}
+prometheus:
+  prometheusSpec:
+    retention: 1d
+    resources:
+      requests: {cpu: 100m, memory: 256Mi}
+      limits: {memory: 1Gi}

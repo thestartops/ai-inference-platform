@@ -1,0 +1,13 @@
+replicaCount: 2
+# in-cluster postgres and redis from dev-deps.yaml (stage and prod use azure services)
+redis:
+  enabled: true
+  host: redis.llm-gateway.svc.cluster.local
+  port: 6379
+resources:
+  requests: {cpu: 100m, memory: 512Mi}
+  limits: {memory: 1Gi}
+route:
+  hostnames: [llm.kind.local]
+metrics:
+  serviceMonitor: {enabled: true}

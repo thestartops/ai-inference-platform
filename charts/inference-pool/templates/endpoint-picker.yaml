@@ -1,0 +1,150 @@
+{{- $p := .Values.endpointPicker }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "pool.epp" . }}
+  labels:
+    {{- include "pool.labels" . | nindent 4 }}
+data:
+  epp.yaml: |
+    apiVersion: llm-d.ai/v1
+    kind: EndpointPickerConfig
+    plugins:
+      {{- range $name, $w := $p.scorers }}
+      - type: {{ $name }}
+      {{- end }}
+    schedulingProfiles:
+      - name: default
+        plugins:
+          {{- range $name, $w := $p.scorers }}
+          - pluginRef: {{ $name }}
+            weight: {{ $w }}
+          {{- end }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "pool.epp" . }}
+  labels:
+    {{- include "pool.labels" . | nindent 4 }}
+---
+# the picker watches its pool and the pods behind it, nothing else
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "pool.epp" . }}
+  labels:
+    {{- include "pool.labels" . | nindent 4 }}
+rules:
+  - apiGroups: ["inference.networking.k8s.io"]
+    resources: ["inferencepools"]
+    verbs: ["get", "watch", "list"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "watch", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "pool.epp" . }}
+  labels:
+    {{- include "pool.labels" . | nindent 4 }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "pool.epp" . }}
+    namespace: {{ .Release.Namespace }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "pool.epp" . }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "pool.epp" . }}
+  labels:
+    {{- include "pool.labels" . | nindent 4 }}
+    app: {{ include "pool.epp" . }}
+spec:
+  selector:
+    app: {{ include "pool.epp" . }}
+  ports:
+    - name: grpc
+      port: {{ $p.grpcPort }}
+      targetPort: {{ $p.grpcPort }}
+      appProtocol: http2
+    - name: metrics
+      port: {{ $p.metricsPort }}
+      targetPort: {{ $p.metricsPort }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "pool.epp" . }}
+  labels:
+    {{- include "pool.labels" . | nindent 4 }}
+    app: {{ include "pool.epp" . }}
+spec:
+  replicas: {{ $p.replicas }}
+  selector:
+    matchLabels:
+      app: {{ include "pool.epp" . }}
+  template:
+    metadata:
+      labels:
+        app: {{ include "pool.epp" . }}
+      annotations:
+        checksum/config: {{ toJson $p.scorers | sha256sum | trunc 12 }}
+    spec:
+      serviceAccountName: {{ include "pool.epp" . }}
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: epp
+          image: {{ $p.image }}
+          args:
+            - --pool-name={{ include "pool.name" . }}
+            - --pool-namespace={{ .Release.Namespace }}
+            - --v={{ $p.logVerbosity }}
+            - --zap-encoder=json
+            - --grpc-port={{ $p.grpcPort }}
+            - --grpc-health-port={{ $p.healthPort }}
+            - --metrics-endpoint-auth={{ $p.metricsEndpointAuth }}
+            - --config-file=/config/epp.yaml
+          ports:
+            - {name: grpc, containerPort: {{ $p.grpcPort }}}
+            - {name: grpc-health, containerPort: {{ $p.healthPort }}}
+            - {name: metrics, containerPort: {{ $p.metricsPort }}}
+          readinessProbe:
+            grpc:
+              port: {{ $p.healthPort }}
+              service: inference-extension
+            periodSeconds: 5
+          livenessProbe:
+            grpc:
+              port: {{ $p.healthPort }}
+              service: inference-extension
+            periodSeconds: 10
+            failureThreshold: 6
+          resources:
+            {{- toYaml $p.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - name: config
+              mountPath: /config
+      volumes:
+        - name: config
+          configMap:
+            name: {{ include "pool.epp" . }}
+      {{- with $p.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $p.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

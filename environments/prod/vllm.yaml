@@ -1,0 +1,90 @@
+# prod: Llama 3.1 8B Instruct in bf16 on A100 80 GB, at least two replicas in different places,
+# scaled on the queue, image and weights from inside azure.
+#
+# values filled at deploy time from terraform (scripts/infra-values.sh):
+#   image.repository                         <- <acr_login_server>/vllm/vllm-openai (images mirrored into acr)
+#   model.azureBlob.account                  <- model_storage_account
+#   serviceAccount.workloadIdentityClientId  <- vllm_client_id
+
+image:
+  tag: v0.34.0
+  # index digest of vllm/vllm-openai:v0.34.0, read 2026-11-30. az acr import keeps the digest,
+  # so the acr copy is byte-for-byte the docker hub image
+  digest: sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1
+
+model:
+  servedName: llama-3.1-8b-instruct
+  source: azureBlob
+  azureBlob:
+    container: models
+    # uploaded once with scripts/upload-weights.sh from meta-llama/Llama-3.1-8B-Instruct (gated:
+    # accept the licence, use your own token) at a pinned commit. deploy refuses SET-COMMIT: put the commit you uploaded
+    prefix: llama-3.1-8b-instruct/SET-COMMIT
+
+engine:
+  dtype: auto                 # bf16, what the model was trained in. A100 supports it
+  quantization: ""
+  tensorParallelSize: 1       # 16 GB of weights on an 80 GB GPU: one GPU per replica, the rest is KV cache
+  maxModelLen: 16384          # longer context than stage; ~60 GB of KV cache still holds many sequences
+  gpuMemoryUtilization: 0.92
+  maxNumSeqs: 128
+  maxNumBatchedTokens: 16384
+  enablePrefixCaching: true
+  enableChunkedPrefill: true
+  kvCacheDtype: auto
+  enableLogRequests: false
+  toolCalling:
+    enabled: true
+    parser: llama3_json
+
+# NC24ads_A100_v4: 24 vCPU, 220 GiB. one replica per node; the rest stays for the system pods
+resources:
+  requests: {cpu: "8", memory: 64Gi}
+  limits: {memory: 96Gi}
+
+autoscaling:
+  enabled: true
+  minReplicas: 2              # two warm replicas: a node loss or upgrade never takes the model down
+  maxReplicas: 6              # = gpu pool max_count in terraform. the cost ceiling
+  waitingPerReplica: 5
+  prometheusAddress: http://kube-prometheus-stack-prometheus.monitoring.svc:9090
+  cooldownPeriod: 600
+  scaleDownStabilizationSeconds: 600
+
+# gpu quota is tight (terraform upgrades gpu nodes the same way): replace one pod at a time without
+# asking for an extra GPU. capacity drops by one replica during a rollout, so roll in quiet hours
+updateStrategy:
+  type: RollingUpdate
+  rollingUpdate: {maxSurge: 0, maxUnavailable: 1}
+
+podDisruptionBudget:
+  enabled: true
+  maxUnavailable: 1
+
+modelCache:
+  type: emptyDir
+  sizeLimit: 60Gi
+shm:
+  sizeLimit: 16Gi
+
+nodeSelector:
+  workload: inference
+  gpu: a100
+tolerations:
+  - {key: nvidia.com/gpu, operator: Exists, effect: NoSchedule}
+# spread replicas over nodes always, over zones when the gpu sku has zones in the region
+topologySpreadConstraints:
+  - maxSkew: 1
+    topologyKey: kubernetes.io/hostname
+    whenUnsatisfiable: DoNotSchedule
+  - maxSkew: 1
+    topologyKey: topology.kubernetes.io/zone
+    whenUnsatisfiable: ScheduleAnyway
+
+metrics:
+  serviceMonitor: {enabled: true}
+  prometheusRule:
+    enabled: true
+    queueWaiting: 20
+    ttftP95Seconds: 2
+    kvCacheUsage: 0.95

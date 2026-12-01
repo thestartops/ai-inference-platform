@@ -1,0 +1,6 @@
+apiVersion: v2
+name: api-gateway
+description: envoy gateway config - the public edge gateway and the internal inference gateway, their envoy fleets and policies
+type: application
+version: 0.1.0
+appVersion: "v1.10.0"
