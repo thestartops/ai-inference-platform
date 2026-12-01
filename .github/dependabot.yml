@@ -1,0 +1,9 @@
+# weekly pull requests that bump the github actions in .github/workflows.
+# chart, image and add-on versions are pinned on purpose and bumped by hand, together with the
+# flags and values that depend on them (scripts/sync-versions.sh), so they are not listed here
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

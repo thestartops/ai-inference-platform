@@ -1,0 +1,5 @@
+# who reviews what. one owner today. in a company each path gets the team that runs it, e.g.
+#   /charts/vllm/ and /charts/inference-pool/   the ml serving team
+#   /charts/llm-gateway/                         the ai gateway team
+#   /platform/ and /gitops/                      the platform team
+*  @thestartops

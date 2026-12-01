@@ -1,23 +1,64 @@
-# terraform
+# terraform: none in this repo (it lives in the private infra repo). kept so a stray state,
+# plan or override can never be committed here
 .terraform/
 *.tfstate
 *.tfstate.*
 *.tfplan
 tfplan*
 crash.log
+crash.*.log
+override.tf
+override.tf.json
 *_override.tf
+*_override.tf.json
 *.auto.tfvars
+.terraformrc
+terraform.rc
+
 # secrets and access
 *.kubeconfig
 .kubeconfig
 kubeconfig*
 .env
+.env.*
+!.env.example
 *.pem
 *.key
+*.pfx
+*.p12
+*.jks
+*.ppk
+id_rsa*
+id_ecdsa*
+id_ed25519*
 secrets/
+.aws/
+.azure/
+
 # generated
 out/
+*.tgz
 __pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# local ai tools and editors. the owner's global gitignore has some of these, repeated here
+# so other machines and ci get the same rules
+.claude/
+.codex/
+.agents/
+.cursor/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+
+# the owner's global gitignore drops *.txt; helm's NOTES.txt is part of the chart
+!**/templates/NOTES.txt
 
 # the guide stays on the laptop, not in git (owner's choice)
 README.txt
