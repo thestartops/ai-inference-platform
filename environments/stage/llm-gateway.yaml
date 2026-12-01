@@ -14,3 +14,17 @@ route:
   hostnames: [llm-stage.example.com]   # your stage host name
 metrics:
   serviceMonitor: {enabled: true}
+
+# no inference gateway in stage (see api-gateway.yaml): straight to the vllm service.
+# a list replaces the chart's list, so the whole entry is restated
+config:
+  model_list:
+    - model_name: llama-3.1-8b-instruct
+      litellm_params:
+        model: hosted_vllm/llama-3.1-8b-instruct
+        api_base: http://vllm-llama-3-1-8b-instruct.models.svc.cluster.local:8000/v1
+        api_key: none
+        timeout: 280
+        stream_timeout: 30
+      model_info:
+        id: llama-8b-selfhosted

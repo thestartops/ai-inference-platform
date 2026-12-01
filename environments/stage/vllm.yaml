@@ -66,3 +66,9 @@ metrics:
     queueWaiting: 8
     ttftP95Seconds: 4         # a T4 is slower: alert on stage's own normal, not prod's
     kvCacheUsage: 0.95
+
+# litellm calls the engine directly in stage, so its namespace replaces the inference gateway's
+networkPolicy:
+  allowFrom:
+    - namespace: llm-gateway
+    - namespace: monitoring
