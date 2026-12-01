@@ -2,7 +2,7 @@
 # installs argo cd on one cluster and hands it the root app of that environment. after this,
 # changes reach the cluster through git only. the root app comes from the private infra repo
 # (gitops/<env>/root-app.yaml, written by its scripts/infra-values.sh), because it holds azure ids.
-#   scripts/bootstrap-gitops.sh stage --context <aks context> --root ../ai-inference-platform-infra/gitops/stage/root-app.yaml
+#   scripts/bootstrap-gitops.sh dev --context <aks context> --root ../ai-inference-platform-infra/gitops/dev/root-app.yaml
 source "$(dirname "$0")/lib.sh"
 env="${1:-}"; need_env "$env"; shift
 [ "$env" = kind ] && die "kind is deployed with scripts/deploy.sh"

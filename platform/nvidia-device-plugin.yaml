@@ -14,7 +14,7 @@ tolerations:
   - key: nvidia.com/gpu
     operator: Exists
     effect: NoSchedule
-  # stage runs the gpu pool on spot, and aks taints spot nodes with this
+  # dev runs the gpu pool on spot, and aks taints spot nodes with this
   - key: kubernetes.azure.com/scalesetpriority
     operator: Equal
     value: spot

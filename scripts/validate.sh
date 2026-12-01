@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # offline checks for every chart in every environment: helm lint, render, yaml parse.
 # with a cluster that has the CRDs (scripts/kind-up.sh), also asks the API server to validate
-# every rendered object for stage and prod without creating anything (server-side dry run):
+# every rendered object for dev and prod without creating anything (server-side dry run):
 #   scripts/validate.sh                      offline only
 #   scripts/validate.sh --server kind-aip-kind
 source "$(dirname "$0")/lib.sh"
@@ -12,7 +12,7 @@ for c in dashboards; do
   helm lint "$ROOT/charts/$c" >/dev/null && helm template "$c" "$ROOT/charts/$c" -n monitoring >/dev/null \
     && echo "ok   charts/$c: lint + render" || { echo "FAIL charts/$c"; fail=1; }
 done
-for env in kind stage prod; do
+for env in kind dev prod; do
   [ "$env" != kind ] && "$ROOT/scripts/infra-values.sh" "$env" --example >/dev/null
   while read -r c; do
     read -r rel chart ns <<<"$c"

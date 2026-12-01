@@ -1,4 +1,4 @@
-# kind only: postgres and redis for the llm gateway. stage and prod use azure postgres flexible
+# kind only: postgres and redis for the llm gateway. dev and prod use azure postgres flexible
 # server and azure managed redis (terraform). same images and digests POC 7 ran on 2026-11-29.
 apiVersion: v1
 kind: Service

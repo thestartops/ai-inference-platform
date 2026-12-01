@@ -19,7 +19,7 @@ THE REQUEST PATH (read the files in this order to follow one request)
        checks the team key, its budget and rpm/tpm, maps the public model name to backends,
        retries/cooldown, writes tokens and cost per key to postgres (chargeback).
     |
-    |  stage (one T4, one replica): straight to the vllm service, steps 4 and 5 are switched off.
+    |  dev (one T4, one replica): straight to the vllm service, steps 4 and 5 are switched off.
     |  a picker with one pod has nothing to choose
     |
     |  prod (several replicas): http://inference.gateway.svc.cluster.local/<model>/v1/...
@@ -43,7 +43,7 @@ THE REQUEST PATH (read the files in this order to follow one request)
 
 WHAT RUNS WHERE  (gitops/apps/values-<env>.yaml, read by argo cd and by the scripts)
 
-                 kind   stage   prod
+                 kind   dev     prod
   ai gateway      on     off     on      envoy ai gateway: InferencePool support for envoy gateway
   inference pool  on     off     on      internal envoy + llm-d picker
   cert-manager    on     on      on
@@ -80,7 +80,7 @@ FOLDERS
 
   charts/vllm, charts/inference-pool, charts/llm-gateway, charts/api-gateway, charts/dashboards
       our charts. values.yaml in each = every parameter with what it does and why.
-  environments/kind|stage|prod/
+  environments/kind|dev|prod/
       what each environment changes, with the reason next to each value. platform/ = third-party overrides.
   platform/
       versions.env (every third-party chart and CRD, pinned), base values for envoy gateway (+ the ai gateway
@@ -93,17 +93,17 @@ FOLDERS
 
 COMMANDS  (make help lists them)
 
-  make validate                 versions in sync, lint and render every chart and the gitops apps for kind, stage, prod
-  make render ENV=stage         final yaml to out/stage/, plus out/stage/gitops.yaml = the apps argo cd will create
+  make validate                 versions in sync, lint and render every chart and the gitops apps for kind, dev, prod
+  make render ENV=dev         final yaml to out/dev/, plus out/dev/gitops.yaml = the apps argo cd will create
   make kind-up && make deploy ENV=kind && make smoke      the whole path on a laptop, end-to-end test
-  make smoke ENV=stage CTX=<aks context>                  the same checks against stage after argo cd synced
+  make smoke ENV=dev CTX=<aks context>                  the same checks against dev after argo cd synced
 
   a real environment (costs money, applied by hand from the private repo, never from here):
     terraform bootstrap -> <env>/shared (kept) -> dns A record for the edge name, once -> <env>/cluster (per sitting)
     -> infra-values.sh <env> -> upload the weights once -> scripts/bootstrap-gitops.sh here -> make smoke
     -> destroy <env>/cluster
-  certificates: let's encrypt staging on stage (5 production certificates per name per week, and every
-    rebuild asks again). switch environments/stage/api-gateway.yaml to production for the demo day.
+  certificates: let's encrypt staging on dev (5 production certificates per name per week, and every
+    rebuild asks again). switch environments/dev/api-gateway.yaml to production for the demo day.
 
 
 WHAT IS SIMULATED ON KIND
@@ -111,7 +111,7 @@ WHAT IS SIMULATED ON KIND
   kind runs llm-d-inference-sim instead of vllm (no GPU): same OpenAI API, same vllm:* metrics, no model.
   numbers from kind are simulator numbers, never vLLM numbers. everything else on kind is the real
   component at the pinned version. the vllm flags, the weight copy, the GPU scheduling, key vault sync
-  and azure postgres are rendered and validated, not run, until stage is applied.
+  and azure postgres are rendered and validated, not run, until dev is applied.
 
 
 VERSIONS  (platform/versions.env; app images in each chart's values.yaml)

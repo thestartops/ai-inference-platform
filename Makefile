@@ -6,14 +6,14 @@ CTX ?= kind-aip-kind
 
 help:
 	@echo "make render ENV=prod          final kubernetes yaml of our charts + the argo cd apps -> out/prod/"
-	@echo "make validate                 versions in sync, helm lint + render every chart and the gitops apps, kind/stage/prod"
-	@echo "make validate-server          same, plus stage/prod server-side dry run against the kind cluster"
+	@echo "make validate                 versions in sync, helm lint + render every chart and the gitops apps, kind/dev/prod"
+	@echo "make validate-server          same, plus dev/prod server-side dry run against the kind cluster"
 	@echo "make sync-versions            rewrite gitops/apps/versions.yaml after editing platform/versions.env"
 	@echo "make kind-up                  local cluster aip-kind (network policies enforced)"
-	@echo "make deploy ENV=kind          whole platform by script, in order (stage/prod: only if argo cd is down)"
-	@echo "make smoke ENV=stage CTX=..   end-to-end request checks, PASS/FAIL per check"
+	@echo "make deploy ENV=kind          whole platform by script, in order (dev/prod: only if argo cd is down)"
+	@echo "make smoke ENV=dev CTX=..   end-to-end request checks, PASS/FAIL per check"
 	@echo "make kind-down                delete aip-kind (refuses any other cluster)"
-	@echo "make gitops-bootstrap ENV=stage CTX=<aks context> ROOT_APP=<infra repo>/gitops/stage/root-app.yaml"
+	@echo "make gitops-bootstrap ENV=dev CTX=<aks context> ROOT_APP=<infra repo>/gitops/dev/root-app.yaml"
 
 render:           ; scripts/render.sh $(ENV)
 validate:         ; scripts/validate.sh

@@ -9,7 +9,7 @@ die() { echo "error: $*" >&2; exit 1; }
 say() { echo "== $*"; }
 
 need_env() {
-  case "${1:-}" in kind|stage|prod) ;; *) die "environment must be kind, stage or prod (got '${1:-}')" ;; esac
+  case "${1:-}" in kind|dev|prod) ;; *) die "environment must be kind, dev or prod (got '${1:-}')" ;; esac
 }
 
 # our charts: release name, chart folder, namespace. order = deploy order

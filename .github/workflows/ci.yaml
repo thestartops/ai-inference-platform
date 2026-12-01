@@ -15,5 +15,5 @@ jobs:
         with: {version: v4.3.2}
       - name: install yq
         run: sudo snap install yq
-      - name: versions in sync, lint and render every chart and the gitops apps for kind, stage and prod
+      - name: versions in sync, lint and render every chart and the gitops apps for kind, dev and prod
         run: scripts/validate.sh

@@ -1,13 +1,13 @@
 edge:
-  # the real name and the static ip come from the private infra repo (generated/stage/api-gateway.yaml,
+  # the real name and the static ip come from the private infra repo (generated/dev/api-gateway.yaml,
   # the root app's infra.api-gateway): edge.hostname plus the two azure load balancer annotations.
   # this placeholder only keeps a render without them valid
-  hostname: llm-stage.example.com
+  hostname: llm-dev.example.com
   tls:
     clusterIssuer: letsencrypt
   replicas: 1
   pdbMinAvailable: 0                   # one replica: let nodes drain
-# stage serves one vllm replica: an endpoint picker would have one pod to choose from, so the
+# dev serves one vllm replica: an endpoint picker would have one pod to choose from, so the
 # internal inference gateway is off and litellm calls the vllm service directly (llm-gateway.yaml).
 # prod keeps it (environments/prod/api-gateway.yaml)
 inference:

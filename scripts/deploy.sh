@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # deploys the whole platform to one cluster, in dependency order. safe to run again (helm upgrade).
-# kind always uses this. stage and prod normally use argo cd (scripts/bootstrap-gitops.sh); this is
+# kind always uses this. dev and prod normally use argo cd (scripts/bootstrap-gitops.sh); this is
 # the same set, read from the same switches (gitops/apps/values-<env>.yaml), for when argo cd is down.
 #   scripts/deploy.sh kind  --context kind-aip-kind
-#   INFRA_VALUES_DIR=../ai-inference-platform-infra/generated/stage scripts/deploy.sh stage --context <aks context>
-# stage and prod were rendered and server-validated, never deployed by this script yet.
+#   INFRA_VALUES_DIR=../ai-inference-platform-infra/generated/dev scripts/deploy.sh dev --context <aks context>
+# dev and prod were rendered and server-validated, never deployed by this script yet.
 source "$(dirname "$0")/lib.sh"
 env="${1:-}"; need_env "$env"; shift
 ctx=""; [ "${1:-}" = --context ] && ctx="${2:?context}"
@@ -30,7 +30,7 @@ if on inferencePool; then
   $k apply --server-side -f "$ROOT/platform/crds/gateway-api-inference-extension-$GAIE_VERSION.yaml" >/dev/null
 fi
 if [ "$env" = kind ]; then
-  # aks brings this CRD with the key vault secrets provider addon; kind needs it to accept the stage/prod dry run
+  # aks brings this CRD with the key vault secrets provider addon; kind needs it to accept the dev/prod dry run
   $k apply --server-side -f "$ROOT/platform/crds/secrets-store-csi-secretproviderclasses-v1.6.2.yaml" >/dev/null
 fi
 

@@ -25,7 +25,7 @@ serviceAccount:
 
 # secrets the proxy reads. one k8s secret, made one of two ways:
 #   kind:        scripts/deploy.sh creates it with random values
-#   stage/prod:  synced from key vault by the secrets-store csi driver (azureKeyVault below)
+#   dev/prod:  synced from key vault by the secrets-store csi driver (azureKeyVault below)
 secrets:
   name: litellm-secrets
   keys:

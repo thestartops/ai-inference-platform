@@ -8,7 +8,7 @@
 nodeSelector:
   workload: inference
 
-# every gpu pool is tainted so ordinary pods stay off; stage's spot pool adds a second taint.
+# every gpu pool is tainted so ordinary pods stay off; dev's spot pool adds a second taint.
 # a toleration for a taint the node doesn't have is harmless, so the same list serves both
 tolerations:
   - key: nvidia.com/gpu

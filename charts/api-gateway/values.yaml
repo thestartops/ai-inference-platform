@@ -89,7 +89,7 @@ topologySpreadConstraints: []
 
 # certificate issuer, cluster wide. one release creates it.
 #   selfSigned   kind: a throwaway CA, curl -k
-#   acme         stage/prod: let's encrypt, http-01 answered through the edge gateway's port 80
+#   acme         dev/prod: let's encrypt, http-01 answered through the edge gateway's port 80
 issuer:
   create: true
   name: letsencrypt

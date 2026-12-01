@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# placeholder helm values for the azure-derived settings, so stage and prod render without terraform:
+# placeholder helm values for the azure-derived settings, so dev and prod render without terraform:
 # out/<env>/infra/<chart>.yaml. the real values come from the private infra repo (its
 # scripts/infra-values.sh reads terraform outputs into generated/<env>/); point INFRA_VALUES_DIR there.
-#   scripts/infra-values.sh stage --example
+#   scripts/infra-values.sh dev --example
 source "$(dirname "$0")/lib.sh"
 env="${1:-}"; need_env "$env"
 [ "$env" = kind ] && { echo "kind has no terraform; nothing to do"; exit 0; }

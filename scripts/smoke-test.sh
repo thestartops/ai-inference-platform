@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # end-to-end check of the request path. every check prints PASS or FAIL with what it saw.
 #   client -> edge gateway (https) -> litellm (team key) -> [inference gateway -> picker] -> engine pod
-# the bracketed hops only where components.inferencePool is on (kind, prod; stage calls vllm directly)
+# the bracketed hops only where components.inferencePool is on (kind, prod; dev calls vllm directly)
 #   scripts/smoke-test.sh --context kind-aip-kind
-#   scripts/smoke-test.sh --context <aks context> --env stage [--host <edge host name>]
+#   scripts/smoke-test.sh --context <aks context> --env dev [--host <edge host name>]
 source "$(dirname "$0")/lib.sh"
 ctx=""; env=kind; host=""
 while [ $# -gt 0 ]; do
@@ -11,7 +11,7 @@ while [ $# -gt 0 ]; do
     --context) ctx="${2:?context}"; shift 2 ;;
     --env) env="${2:?env}"; shift 2 ;;
     --host) host="${2:?host}"; shift 2 ;;
-    *) die "usage: scripts/smoke-test.sh --context <ctx> [--env kind|stage|prod] [--host name]" ;;
+    *) die "usage: scripts/smoke-test.sh --context <ctx> [--env kind|dev|prod] [--host name]" ;;
   esac
 done
 [ -n "$ctx" ] || die "pass --context explicitly"; need_env "$env"

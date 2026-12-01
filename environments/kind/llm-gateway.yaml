@@ -1,5 +1,5 @@
 replicaCount: 2
-# in-cluster postgres and redis from dev-deps.yaml (stage and prod use azure services)
+# in-cluster postgres and redis from dev-deps.yaml (dev and prod use azure services)
 redis:
   enabled: true
   host: redis.llm-gateway.svc.cluster.local

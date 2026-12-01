@@ -22,7 +22,7 @@ targetPort: 8000
 
 pool:
   # FailClose: picker down = requests fail (503). FailOpen: envoy picks a pod itself, no smart routing.
-  # stage keeps FailClose so a broken picker is seen at once. prod chooses FailOpen: worse routing
+  # dev keeps FailClose so a broken picker is seen at once. prod chooses FailOpen: worse routing
   # for a few minutes beats an outage.
   failureMode: FailClose
 

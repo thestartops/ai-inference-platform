@@ -25,7 +25,7 @@ engine:
   dtype: auto                 # bf16, what the model was trained in. A100 supports it
   quantization: ""
   tensorParallelSize: 1       # 16 GB of weights on an 80 GB GPU: one GPU per replica, the rest is KV cache
-  maxModelLen: 16384          # longer context than stage; ~60 GB of KV cache still holds many sequences
+  maxModelLen: 16384          # longer context than dev; ~60 GB of KV cache still holds many sequences
   gpuMemoryUtilization: 0.92
   maxNumSeqs: 128
   maxNumBatchedTokens: 16384

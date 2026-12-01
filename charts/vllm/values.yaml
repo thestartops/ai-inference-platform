@@ -1,7 +1,7 @@
 # vllm chart: one model, served by vLLM, behind an InferencePool (charts/inference-pool).
 # these are the defaults. each environment overrides only what differs:
 #   environments/kind/vllm.yaml    simulator, no gpu
-#   environments/stage/vllm.yaml   1 x T4, quantised model
+#   environments/dev/vllm.yaml   1 x T4, quantised model
 #   environments/prod/vllm.yaml    A100, autoscaled, spread over zones
 #
 # request path: client -> api gateway (envoy) -> llm gateway (litellm) -> inference gateway (envoy)
@@ -54,7 +54,7 @@ model:
 # vllm engine settings. names match the CLI flags (maxModelLen -> --max-model-len).
 engine:
   port: 8000
-  dtype: auto                     # auto = what the model was trained in (bf16). T4 has no bf16: stage sets half
+  dtype: auto                     # auto = what the model was trained in (bf16). T4 has no bf16: dev sets half
   quantization: ""                # empty = read from the model config (an AWQ repo says awq on its own)
   tensorParallelSize: 1           # GPUs per replica. 8B fits on one; 70B needs 2-4. the GPU request follows this
   maxModelLen: 8192               # longest prompt + answer. vLLM refuses to start if one full-length request can't fit the KV cache
@@ -147,7 +147,7 @@ lifecycle:
 terminationGracePeriodSeconds: 180
 
 # a rolling update must not take the only GPU away first. surge 1 needs a spare GPU node for a while;
-# on a single-GPU stage set maxSurge 0 / maxUnavailable 1 (or Recreate)
+# on a single-GPU dev set maxSurge 0 / maxUnavailable 1 (or Recreate)
 updateStrategy:
   type: RollingUpdate
   rollingUpdate:
