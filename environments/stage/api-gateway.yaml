@@ -1,7 +1,11 @@
 edge:
-  hostname: llm-stage.example.com      # point a dns A record at the edge service's public ip
+  # with a real dns name: put it here, point an A record at the edge service's public ip and switch
+  # both issuer settings below to letsencrypt/acme. until then a self-signed certificate, so the edge
+  # comes up (an acme order for a name nobody owns never completes, and argo cd's later waves would
+  # wait on it). clients use curl -k --resolve <host>:443:<ip>, as scripts/smoke-test.sh does
+  hostname: llm-stage.example.com
   tls:
-    clusterIssuer: letsencrypt
+    clusterIssuer: selfsigned
   replicas: 1
   pdbMinAvailable: 0                   # one replica: let nodes drain
 # stage serves one vllm replica: an endpoint picker would have one pod to choose from, so the
@@ -13,5 +17,5 @@ inference:
   pdbMinAvailable: 0
 nodeSelector: {workload: apps}
 issuer:
-  name: letsencrypt
-  type: acme
+  name: selfsigned
+  type: selfSigned
