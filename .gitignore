@@ -19,5 +19,5 @@ secrets/
 out/
 __pycache__/
 
-# the global gitignore hides *.txt; this repo keeps its guide
-!README.txt
+# the guide stays on the laptop, not in git (owner's choice)
+README.txt
