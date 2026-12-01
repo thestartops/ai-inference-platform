@@ -1,0 +1,35 @@
+# gpu metrics (utilisation, memory, power, temperature) for the vllm dashboard. one pod per gpu node.
+# not installed on kind: there is no gpu to read.
+#
+# the chart's own affinity is empty and its only default toleration is for control-plane nodes, so there
+# is nothing to override: placement is the node selector and tolerations below, nothing else.
+
+# gpu pools carry workload=inference (terraform node-pool). the pods land only there
+nodeSelector:
+  workload: inference
+
+# every gpu pool is tainted so ordinary pods stay off; stage's spot pool adds a second taint.
+# a toleration for a taint the node doesn't have is harmless, so the same list serves both
+tolerations:
+  - key: nvidia.com/gpu
+    operator: Exists
+    effect: NoSchedule
+  - key: kubernetes.azure.com/scalesetpriority
+    operator: Equal
+    value: spot
+    effect: NoSchedule
+
+# prometheus picks this up without extra labels: platform/kube-prometheus-stack.yaml selects
+# every ServiceMonitor in every namespace
+serviceMonitor:
+  enabled: true
+  interval: 30s
+
+# one small pod per node. it reads the gpu through dcgm, which is light
+resources:
+  requests: {cpu: 50m, memory: 128Mi}
+  limits: {memory: 256Mi}
+
+# since 4.9 the metric names carry units and ratios run 0 to 1 (DCGM_FI_DEV_GPU_UTIL_RATIO,
+# DCGM_FI_DEV_FB_USED_BYTES, DCGM_FI_DEV_BOARD_POWER_WATTS). the old DCGM_FI_DEV_GPU_UTIL is gone;
+# charts/dashboards uses the new names. the default metric list in the chart already has all three
