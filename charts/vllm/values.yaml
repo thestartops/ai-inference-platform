@@ -72,6 +72,11 @@ engine:
     parser: llama3_json           # must match the model family
   # anything else, as raw flags, e.g. ["--seed", "0"]. keep it empty in prod unless a flag is reviewed
   extraArgs: []
+  # extra env vars on the engine container, e.g. the cuda compatibility switch below. the v0.34.0
+  # image is built on cuda 13.0.2 (driver 580+) with VLLM_ENABLE_CUDA_COMPATIBILITY=0. if the node's
+  # driver is older (aks picks it: check `nvidia-smi` on the gpu node at the first sitting), try
+  #   extraEnv: [{name: VLLM_ENABLE_CUDA_COMPATIBILITY, value: "1"}]
+  extraEnv: []
   # optional api key on the engine itself. the network policy already limits who can reach it;
   # a key adds a second check. secret made out of band.
   apiKeySecret:
@@ -146,6 +151,10 @@ probes:
 lifecycle:
   preStopSleepSeconds: 15
 terminationGracePeriodSeconds: 180
+
+# how long a rollout may take before kubernetes calls it failed (and argo cd shows the app Degraded).
+# the default 600s is shorter than a cold gpu start (startup probe above allows 15 minutes)
+progressDeadlineSeconds: 1800
 
 # a rolling update must not take the only GPU away first. surge 1 needs a spare GPU node for a while;
 # on a single-GPU dev set maxSurge 0 / maxUnavailable 1 (or Recreate)

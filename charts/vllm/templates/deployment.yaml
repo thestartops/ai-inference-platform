@@ -5,6 +5,9 @@
 {{- if and (eq .Values.model.source "azureBlob") (not .Values.simulator.enabled) (or (not .Values.model.azureBlob.account) (not .Values.model.azureBlob.prefix)) }}
 {{- fail "model.source=azureBlob needs model.azureBlob.account and model.azureBlob.prefix" }}
 {{- end }}
+{{- if and (eq .Values.model.source "azureBlob") (not .Values.simulator.enabled) (not .Values.serviceAccount.workloadIdentityClientId) }}
+{{- fail "model.source=azureBlob needs serviceAccount.workloadIdentityClientId (terraform output vllm_client_id): without it the weights copy can't log in" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -16,6 +19,7 @@ spec:
   replicas: {{ .Values.replicaCount }}
   {{- end }}
   revisionHistoryLimit: 5
+  progressDeadlineSeconds: {{ .Values.progressDeadlineSeconds }}
   strategy:
     {{- toYaml .Values.updateStrategy | nindent 4 }}
   selector:
@@ -31,9 +35,15 @@ spec:
         {{- if .Values.serviceAccount.workloadIdentityClientId }}
         azure.workload.identity/use: "true"
         {{- end }}
-      {{- with .Values.podAnnotations }}
+      {{- if or .Values.podAnnotations .Values.serviceAccount.workloadIdentityClientId }}
       annotations:
+        {{- with .Values.podAnnotations }}
         {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- if .Values.serviceAccount.workloadIdentityClientId }}
+        # only fetch-weights needs the azure token: the webhook leaves it out of the model server
+        azure.workload.identity/skip-containers: engine
+        {{- end }}
       {{- end }}
     spec:
       serviceAccountName: {{ .Values.serviceAccount.name }}
@@ -158,6 +168,9 @@ spec:
                   name: {{ $e.apiKeySecret.name }}
                   key: {{ $e.apiKeySecret.key }}
             {{- end }}
+            {{- end }}
+            {{- with $e.extraEnv }}
+            {{- toYaml . | nindent 12 }}
             {{- end }}
           ports:
             - name: http
