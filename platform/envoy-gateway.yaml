@@ -17,24 +17,5 @@ config:
     extensionApis:
       enableEnvoyPatchPolicy: true
       enableBackend: true
-    # InferencePool is not built into envoy gateway: the ai gateway controller translates it.
-    # envoy gateway calls it on every route change (xds hooks) and hands it InferencePool objects
-    extensionManager:
-      backendResources:
-        - group: inference.networking.k8s.io
-          kind: InferencePool
-          version: v1
-      hooks:
-        xdsTranslator:
-          translation:
-            listener: {includeAll: true}
-            route: {includeAll: true}
-            cluster: {includeAll: true}
-            secret: {includeAll: true}
-          post: [Translation, Cluster, Route]
-      service:
-        fqdn:
-          hostname: ai-gateway-controller.envoy-ai-gateway-system.svc.cluster.local
-          port: 1063
 deployment:
   replicas: 1          # controller only: envoy keeps serving with the last config if it is down

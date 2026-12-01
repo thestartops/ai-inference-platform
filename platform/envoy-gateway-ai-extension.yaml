@@ -1,0 +1,24 @@
+# loaded on top of envoy-gateway.yaml only where the envoy ai gateway runs (components.aiGateway).
+# without the ai gateway this hook would point at a service that doesn't exist, and envoy gateway
+# would fail every route translation, the edge included. stage runs without it (one vllm replica)
+config:
+  envoyGateway:
+    # InferencePool is not built into envoy gateway: the ai gateway controller translates it.
+    # envoy gateway calls it on every route change (xds hooks) and hands it InferencePool objects
+    extensionManager:
+      backendResources:
+        - group: inference.networking.k8s.io
+          kind: InferencePool
+          version: v1
+      hooks:
+        xdsTranslator:
+          translation:
+            listener: {includeAll: true}
+            route: {includeAll: true}
+            cluster: {includeAll: true}
+            secret: {includeAll: true}
+          post: [Translation, Cluster, Route]
+      service:
+        fqdn:
+          hostname: ai-gateway-controller.envoy-ai-gateway-system.svc.cluster.local
+          port: 1063
