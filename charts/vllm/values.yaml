@@ -49,7 +49,8 @@ model:
     prefix: ""                      # folder inside the container, e.g. llama-3.1-8b-instruct/0e9e39f
     # the copy runs as the pod's workload identity (Storage Blob Data Reader on the container),
     # so there is no storage key or sas token anywhere.
-    cliImage: mcr.microsoft.com/azure-cli:2.94.0   # newest 2.9x tag on mcr, read 2026-12-01
+    # newest 2.9x tag on mcr; the digest is its multi-arch index, both read 2026-12-01
+    cliImage: mcr.microsoft.com/azure-cli:2.94.0@sha256:0bcd21fe0c494530e7fb9fdef3f9f848b1802d7f58b9111345256b2c5f7ff9e0
 
 # vllm engine settings. names match the CLI flags (maxModelLen -> --max-model-len).
 engine:

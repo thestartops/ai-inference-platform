@@ -27,7 +27,8 @@ pool:
   failureMode: FailClose
 
 endpointPicker:
-  image: ghcr.io/llm-d/llm-d-router-endpoint-picker:v1.0.0
+  # tag for people, digest for the kubelet (the multi-arch index of v1.0.0, read 2026-12-01)
+  image: ghcr.io/llm-d/llm-d-router-endpoint-picker:v1.0.0@sha256:024188e998f516879f68532016ca24fabca00afbdcc2af9a61b17634e197df2c
   # one replica. the prefix-cache scorer keeps its memory of "which pod saw which prompt" in-process;
   # two active pickers would each know half. a restart only loses that memory for a minute.
   replicas: 1
