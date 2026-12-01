@@ -1,7 +1,21 @@
-# only on GPU nodes. the pool is tainted, so the plugin needs the toleration too
+# only on GPU nodes. the pool is tainted, so the plugin needs the tolerations too.
+# the chart's default affinity asks for node feature discovery labels (pci-10de.present and others).
+# aks gpu nodes don't carry them, so the daemonset would run nowhere, no node would advertise
+# nvidia.com/gpu and vllm would stay Pending. our own pool label replaces it
 nodeSelector:
   workload: inference
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - {key: workload, operator: In, values: [inference]}
 tolerations:
   - key: nvidia.com/gpu
     operator: Exists
+    effect: NoSchedule
+  # stage runs the gpu pool on spot, and aks taints spot nodes with this
+  - key: kubernetes.azure.com/scalesetpriority
+    operator: Equal
+    value: spot
     effect: NoSchedule
