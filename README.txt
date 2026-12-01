@@ -1,10 +1,6 @@
 ai-inference-platform: a self-hosted LLM serving platform on AKS, laid out the way a platform team runs it.
-
-  ai-inference-platform            public   this repo: helm charts, argo cd app-of-apps, kind lab
-  ai-inference-platform-terraform  public   the custom terraform modules (aks, node pools, key vault,
-                                            model storage, ...), released by tag
-  ai-inference-platform-infra      private  the dev and prod roots that call those modules by tag; its
-                                            tfvars, outputs and the argo cd root app carry azure ids
+helm charts and argo cd apps here (public). terraform lives in a private repo, ai-inference-platform-infra,
+because its tfvars, outputs and the argo cd root app carry azure ids.
 
 
 THE REQUEST PATH (read the files in this order to follow one request)
