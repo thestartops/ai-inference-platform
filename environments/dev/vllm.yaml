@@ -72,3 +72,8 @@ networkPolicy:
   allowFrom:
     - namespace: llm-gateway
     - namespace: monitoring
+
+# same pinned image as prod: a tag can be re-pushed, a digest cannot.
+# index digest of vllm/vllm-openai:v0.34.0, checked again 2026-12-01
+image:
+  digest: sha256:20fdb089454afbb324efa4110a2c025ff7b27cc1a086e07aa580b18df8ad1ce1

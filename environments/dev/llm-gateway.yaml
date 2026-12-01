@@ -28,3 +28,7 @@ config:
         stream_timeout: 30
       model_info:
         id: llama-8b-selfhosted
+
+# same pinned image as prod (ghcr.io/berriai/litellm:v1.111.0, digest read in POC 7 on 2026-11-29)
+image:
+  digest: sha256:ce00096d012719d58c52cecfa373f7c6256dd1b0ff08f6fa607e10e9628f1f46
