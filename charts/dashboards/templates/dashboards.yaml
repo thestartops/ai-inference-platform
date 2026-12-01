@@ -1,0 +1,17 @@
+{{- range $path, $_ := .Files.Glob "dashboards/*.json" }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dashboard-{{ base $path | trimSuffix ".json" }}
+  labels:
+    {{ $.Values.sidecarLabel }}: {{ $.Values.sidecarLabelValue | quote }}
+    app.kubernetes.io/name: dashboards
+    app.kubernetes.io/instance: {{ $.Release.Name }}
+    app.kubernetes.io/managed-by: {{ $.Release.Service }}
+    app.kubernetes.io/part-of: ai-inference-platform
+    helm.sh/chart: {{ printf "%s-%s" $.Chart.Name $.Chart.Version }}
+data:
+  {{ base $path }}: |-
+    {{- $.Files.Get $path | nindent 4 }}
+{{- end }}
