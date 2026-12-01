@@ -20,10 +20,32 @@ CHARTS=(
   "pool-llama inference-pool models"
 )
 
+# component switches of one environment: gitops/apps/values-<env>.yaml over gitops/apps/values.yaml.
+# argo cd reads the same files, so both deploy paths install the same set
+component_on() {
+  local env="$1" name="$2"
+  [ "$(yq ea '. as $i ireduce ({}; . * $i) | .components.'"$name" \
+        "$ROOT/gitops/apps/values.yaml" "$ROOT/gitops/apps/values-$env.yaml")" = true ]
+}
+
+# our charts in one environment, in deploy order (the inference pool only where it is switched on)
+charts_for() {
+  local env="$1" c
+  for c in "${CHARTS[@]}"; do
+    [[ "$c" == "pool-llama "* ]] && ! component_on "$env" inferencePool && continue
+    echo "$c"
+  done
+}
+
+# helm values from terraform outputs. the real ones live in the private infra repo
+# (INFRA_VALUES_DIR=<infra repo>/generated/<env>); without it, render uses placeholders in out/
+infra_dir() { echo "${INFRA_VALUES_DIR:-$ROOT/out/$1/infra}"; }
+
 # values for one chart in one env: chart defaults, then the env file, then terraform outputs (if any)
 values_args() {
-  local env="$1" chart="$2" args=()
+  local env="$1" chart="$2" args=() infra
+  infra="$(infra_dir "$env")"
   [ -f "$ROOT/environments/$env/$chart.yaml" ] && args+=(-f "$ROOT/environments/$env/$chart.yaml")
-  [ -f "$ROOT/out/$env/infra/$chart.yaml" ] && args+=(-f "$ROOT/out/$env/infra/$chart.yaml")
+  [ -f "$infra/$chart.yaml" ] && args+=(-f "$infra/$chart.yaml")
   echo "${args[@]}"
 }
