@@ -54,7 +54,9 @@ spec:
     {{- include "apps.valuesRef" . | nindent 4 }}
 {{- if $c.certManager }}
 ---
-{{ include "apps.meta" (dict "name" "cert-manager" "wave" -2) }}
+{{- /* wave -1, after envoy-gateway: cert-manager checks for the gateway api crds (which the envoy
+     gateway chart installs) only when it starts. started first, it never makes the edge certificate */}}
+{{ include "apps.meta" (dict "name" "cert-manager" "wave" -1) }}
 spec:
   {{- include "apps.common" (dict "root" . "namespace" "cert-manager" "ssa" true) | nindent 2 }}
   sources:
