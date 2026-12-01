@@ -23,9 +23,16 @@ CHARTS=(
 # component switches of one environment: gitops/apps/values-<env>.yaml over gitops/apps/values.yaml.
 # argo cd reads the same files, so both deploy paths install the same set
 component_on() {
-  local env="$1" name="$2"
-  [ "$(yq ea '. as $i ireduce ({}; . * $i) | .components.'"$name" \
-        "$ROOT/gitops/apps/values.yaml" "$ROOT/gitops/apps/values-$env.yaml")" = true ]
+  local env="$1" name="$2" v
+  # piped, not passed as paths: snap-packaged yq can't open files under hidden folders, and a read
+  # error must stop the script rather than quietly switch a component off
+  v="$({ cat "$ROOT/gitops/apps/values.yaml"; echo '---'; cat "$ROOT/gitops/apps/values-$env.yaml"; } \
+        | yq ea '. as $i ireduce ({}; . * $i) | .components.'"$name" -)" || die "cannot read components for $env"
+  case "$v" in
+    true) return 0 ;;
+    false) return 1 ;;
+    *) die "components.$name in gitops/apps/values-$env.yaml is '$v', want true or false" ;;
+  esac
 }
 
 # our charts in one environment, in deploy order (the inference pool only where it is switched on)
