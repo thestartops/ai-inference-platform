@@ -2,7 +2,7 @@
 # from then on every release comes from git (gitops/apps), and a hand edit in the cluster is undone.
 global:
   nodeSelector:
-    workload: apps                # off the system pool and never on a gpu node
+    workload: apps                # the apps nodes, never a gpu node (dev has no apps pool: its system pool carries this label)
 
 # no sso in this lab: the admin account, reached through kubectl port-forward
 dex:
