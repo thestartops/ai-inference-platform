@@ -69,9 +69,11 @@ langsmith:
 database:
   enabled: true
   connectionPoolLimit: 10         # per pod. pods x limit must stay under the server's max_connections
-  # keep serving with the keys already cached in memory if postgres is briefly down. the trade:
-  # a key revoked during the outage still works until the db is back
-  allowRequestsOnDbUnavailable: true
+  # off: when postgres can't be reached, litellm 1.111 lets a key it has not cached through with a
+  # stand-in INTERNAL_USER token (proxy/auth/auth_exception_handler.py), so any bearer string from the
+  # internet would be served with no budget. off, /health/readiness fails instead, the pods leave
+  # the service and the edge answers 503 until the database is back
+  allowRequestsOnDbUnavailable: false
 
 # schema changes run in an init container (the image's "migrations" component), and the proxy itself
 # starts with DISABLE_SCHEMA_UPDATE=true. not a helm pre-install hook job: a hook runs before the
@@ -101,12 +103,16 @@ config:
         api_base: http://inference.gateway.svc.cluster.local/llama-3.1-8b-instruct/v1
         api_key: none
         timeout: 280              # below the inference route's 300s, so litellm reports the timeout, not envoy
-        stream_timeout: 30        # no first chunk in 30s on a stream = treat as failed and retry
+        stream_timeout: 30        # no first chunk in 30s on a stream = treat as failed
       model_info:
         id: llama-8b-selfhosted
   router_settings:
     routing_strategy: simple-shuffle
-    num_retries: 1                # a 5xx or timeout is tried once more (on another entry if there is one)
+    num_retries: 1                # a 5xx is tried once more (on another entry if there is one)
+    # but never a timeout: a retry after 280s would run past the edge's 300s, the client gets a 504
+    # while the gpu works on for nobody (litellm_core_utils/get_retry_from_policy.py in 1.111)
+    retry_policy:
+      TimeoutErrorRetries: 0
     allowed_fails: 3              # failures in a minute before a backend is rested
     cooldown_time: 30
   litellm_settings:
