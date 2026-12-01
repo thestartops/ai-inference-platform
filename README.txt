@@ -1,86 +1,118 @@
-ai-inference-platform: a self-hosted LLM serving platform on AKS, laid out the way a production team runs it.
-Terraform builds Azure; Helm charts deploy the request path; one script deploys it all to kind, stage or prod.
+ai-inference-platform: a self-hosted LLM serving platform on AKS, laid out the way a platform team runs it.
+helm charts and argo cd apps here (public). terraform lives in a private repo, ai-inference-platform-infra,
+because its tfvars, outputs and the argo cd root app carry azure ids.
 
 
 THE REQUEST PATH (read the files in this order to follow one request)
 
   client app (OpenAI SDK, team key "sk-...")
-    |  https://llm.example.com/v1/chat/completions
+    |  https://<edge host>/v1/chat/completions
     v
-  1. azure load balancer       public ip of the edge envoy service (terraform: aks, network)
+  1. azure load balancer       public ip of the edge envoy service
     v
-  2. API GATEWAY  edge envoy    charts/api-gateway  (edge.*)          environments/<env>/api-gateway.yaml
+  2. API GATEWAY  edge envoy    charts/api-gateway (edge.*)           environments/<env>/api-gateway.yaml
        tls (cert-manager), http->https, request size and time limits, flood guard per envoy pod,
        optional client ip allowlist. only /v1/chat/completions, /v1/completions, /v1/embeddings,
-       /v1/models are routed; the admin api is never public.
+       /v1/models are routed; litellm's admin api and ui are never public.
     v
   3. LLM GATEWAY  litellm       charts/llm-gateway                     environments/<env>/llm-gateway.yaml
-       checks the team key, its budget and rpm/tpm (counters in redis), maps the public model name to
-       backends, retries/cooldown, writes tokens and cost per key to postgres (chargeback).
-    |  http://inference.gateway.svc.cluster.local/<model>/v1/...
+       checks the team key, its budget and rpm/tpm, maps the public model name to backends,
+       retries/cooldown, writes tokens and cost per key to postgres (chargeback).
+    |
+    |  stage (one T4, one replica): straight to the vllm service, steps 4 and 5 are switched off.
+    |  a picker with one pod has nothing to choose
+    |
+    |  prod (several replicas): http://inference.gateway.svc.cluster.local/<model>/v1/...
     v
-  4. INFERENCE GATEWAY  internal envoy   charts/api-gateway (inference.*)   + the model's route in charts/inference-pool
+  4. INFERENCE GATEWAY  internal envoy   charts/api-gateway (inference.*) + the route in charts/inference-pool
        clusterip only. the route's backend is an InferencePool, not a Service.
     v
-  5. ENDPOINT PICKER  llm-d     charts/inference-pool                  environments/<env>/inference-pool.yaml
-       envoy asks it which pod gets this request; it scores each pod on queue length, KV cache use and
+  5. ENDPOINT PICKER  llm-d     charts/inference-pool
+       envoy asks it which pod gets this request; it scores pods on queue length, KV cache use and
        prefix cache hits (same system prompt -> same pod).
     v
   6. MODEL SERVER  vllm         charts/vllm                            environments/<env>/vllm.yaml
-       one model per release. weights copied from blob storage at start (workload identity), engine
-       flags (batch size, context length, prefix caching, memory share) per environment.
+       one model per release. pinned weights copied from blob storage at start (workload identity, no keys),
+       engine flags per environment (context length, batch size, prefix caching, memory share).
     v
-  7. GPU node                   terraform: node-pool (T4 spot in stage, A100 in prod), nvidia device plugin
+  7. GPU node                   AKS gpu pool (terraform), nvidia device plugin + dcgm exporter from platform/
 
-  around it: keda scales vllm on requests waiting in its queue (not cpu); prometheus scrapes vllm,
-  litellm and the picker; alerts in charts/vllm/templates/prometheusrule.yaml.
+  around it: keda scales vllm on requests waiting in its queue (prod); prometheus scrapes envoy, litellm,
+  vllm and the gpu; grafana dashboards ship as code (charts/dashboards); optional langsmith traces from litellm.
+
+
+WHAT RUNS WHERE  (gitops/apps/values-<env>.yaml, read by argo cd and by the scripts)
+
+                 kind   stage   prod
+  ai gateway      on     off     on      envoy ai gateway: InferencePool support for envoy gateway
+  inference pool  on     off     on      internal envoy + llm-d picker
+  cert-manager    on     on      on
+  keda            on     off     on
+  gpu             off    on      on      device plugin + dcgm exporter
+  dashboards      on     on      on
+
+
+GITOPS  (how changes reach a cluster)
+
+  private repo: terraform apply, then scripts/infra-values.sh <env> writes gitops/<env>/root-app.yaml
+  this repo:    scripts/bootstrap-gitops.sh <env> --context <ctx> --root <that file>
+                installs argo cd (platform/argocd.yaml) and applies the root app once.
+  from then on: argo cd renders gitops/apps into one Application per release and syncs them in waves
+                (-3 crds, -2 add-ons, -1 dcgm and dashboards, 0 edge, 1 litellm and vllm, 2 inference pool).
+                a hand edit in the cluster is put back; a change is a commit.
+  secrets:      never in git. key vault -> csi driver -> pod (litellm master key, database url, langsmith key).
+  break glass:  scripts/deploy.sh installs the same set from the same files if argo cd is down.
+
+
+OBSERVABILITY
+
+  metrics     prometheus (kube-prometheus-stack). no kube-proxy or control plane targets on aks.
+  gpu         dcgm exporter: DCGM_FI_DEV_GPU_UTIL_RATIO, DCGM_FI_DEV_FB_USED_BYTES, DCGM_FI_DEV_BOARD_POWER_WATTS
+  dashboards  "AI inference platform": traffic and errors, tokens and spend per team, latency (TTFT,
+              inter-token, queue time), capacity and gpu, USD per 1M output tokens. "LLM gateway (LiteLLM)".
+  traces      langsmith via litellm's success callback, off by default (langsmith.enabled). prompts and
+              answers are switched off for callbacks (turn_off_message_logging); model, tokens, latency and
+              cost are sent. check one trace before relying on it.
+  logs        azure log analytics (terraform, private repo).
 
 
 FOLDERS
 
-  charts/vllm, charts/inference-pool, charts/llm-gateway, charts/api-gateway
-      our four charts. values.yaml in each = every parameter with what it does and why.
+  charts/vllm, charts/inference-pool, charts/llm-gateway, charts/api-gateway, charts/dashboards
+      our charts. values.yaml in each = every parameter with what it does and why.
   environments/kind|stage|prod/
       what each environment changes, with the reason next to each value. platform/ = third-party overrides.
   platform/
-      versions.env (every third-party chart and CRD, pinned), base values for envoy gateway, envoy ai gateway,
-      cert-manager, keda, kube-prometheus-stack, nvidia device plugin. crds/ = vendored CRD files.
-  terraform/modules/
-      network, aks, node-pool, acr, key-vault, model-storage, postgres, redis, workload-identity,
-      observability, budget
-  terraform/environments/stage|prod/
-      the same main.tf in both; <env>.tfvars is the only difference. backend.tf = azure storage state.
-  terraform/bootstrap/
-      the state storage account (made once, before the environments)
+      versions.env (every third-party chart and CRD, pinned), base values for envoy gateway (+ the ai gateway
+      extension), cert-manager, keda, kube-prometheus-stack, nvidia device plugin, dcgm exporter, argo cd.
+  gitops/apps/
+      the app-of-apps chart. versions.yaml is generated from platform/versions.env (scripts/sync-versions.sh).
   scripts/
-      render, validate, deploy, kind-up/down, smoke-test, tf-plan, infra-values, upload-weights, mirror-images
+      render, validate, deploy, bootstrap-gitops, smoke-test, kind-up/down, sync-versions, infra-values (placeholders)
 
 
 COMMANDS  (make help lists them)
 
-  make render ENV=prod      writes the final kubernetes yaml to out/prod/. this is "what prod runs", value by value
-  make validate             lint + render every chart for kind, stage, prod
+  make validate                 versions in sync, lint and render every chart and the gitops apps for kind, stage, prod
+  make render ENV=stage         final yaml to out/stage/, plus out/stage/gitops.yaml = the apps argo cd will create
   make kind-up && make deploy ENV=kind && make smoke      the whole path on a laptop, end-to-end test
-  make validate-server      stage/prod manifests checked by a real API server (kind) without creating them
-  make tf-check             terraform fmt, validate, tflint (no azure login)
-  make plan ENV=stage       terraform plan, local state in out/, never applies (needs az login)
+  make smoke ENV=stage CTX=<aks context>                  the same checks against stage after argo cd synced
 
-  to stand up a real environment later (costs money, not done here):
-    terraform/bootstrap apply -> environments/<env> init with backend config + apply
-    -> scripts/infra-values.sh <env> -> scripts/upload-weights.sh -> (prod) scripts/mirror-images.sh
-    -> scripts/deploy.sh <env> --context <aks context>
+  a real environment (costs money, applied by hand from the private repo, never from here):
+    terraform bootstrap -> <env>/shared (kept) -> <env>/cluster (per sitting) -> infra-values.sh <env>
+    -> upload the weights once -> scripts/bootstrap-gitops.sh here -> make smoke -> destroy <env>/cluster
 
 
 WHAT IS SIMULATED ON KIND
 
   kind runs llm-d-inference-sim instead of vllm (no GPU): same OpenAI API, same vllm:* metrics, no model.
-  everything else on kind is the real component at the pinned version. the vllm flags, the weight copy,
-  the GPU scheduling, azure key vault sync and azure redis/postgres are rendered and server-validated,
-  not run, until stage is applied.
+  numbers from kind are simulator numbers, never vLLM numbers. everything else on kind is the real
+  component at the pinned version. the vllm flags, the weight copy, the GPU scheduling, key vault sync
+  and azure postgres are rendered and validated, not run, until stage is applied.
 
 
 VERSIONS  (platform/versions.env; app images in each chart's values.yaml)
 
   vllm v0.34.0, litellm v1.111.0, llm-d endpoint picker v1.0.0, InferencePool CRD v1.6.2,
   envoy gateway v1.10.0, envoy ai gateway v1.3.0, cert-manager v1.21.3, keda 2.21.1,
-  kube-prometheus-stack 94.3.0, nvidia device plugin 0.20.2, azurerm 5.15.0, kubernetes 1.37 (kind)
+  kube-prometheus-stack 94.3.0, nvidia device plugin 0.20.2, dcgm exporter 4.10.0, argo cd chart 10.20.2

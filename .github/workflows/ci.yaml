@@ -1,4 +1,4 @@
-# checks only: nothing is deployed or applied from ci
+# checks only: nothing is deployed or applied from ci. terraform has its own ci in the private repo
 name: ci
 on:
   pull_request:
@@ -15,15 +15,5 @@ jobs:
         with: {version: v4.3.2}
       - name: install yq
         run: sudo snap install yq
-      - name: lint and render every chart for kind, stage and prod
+      - name: versions in sync, lint and render every chart and the gitops apps for kind, stage and prod
         run: scripts/validate.sh
-  terraform:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-      - uses: hashicorp/setup-terraform@v4
-        with: {terraform_version: 1.17.2}
-      - uses: terraform-linters/setup-tflint@v6
-        with: {tflint_version: v0.66.0}
-      - name: fmt, validate, tflint (no azure credentials)
-        run: make tf-check
