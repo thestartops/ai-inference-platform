@@ -14,3 +14,9 @@ prometheus:
           storageClassName: managed-csi-premium
           accessModes: [ReadWriteOnce]
           resources: {requests: {storage: 100Gi}}
+
+# aks runs the control plane for you: etcd, scheduler and controller-manager can't be scraped, so
+# their targets would be down and their alerts would fire for nothing
+kubeEtcd: {enabled: false}
+kubeScheduler: {enabled: false}
+kubeControllerManager: {enabled: false}

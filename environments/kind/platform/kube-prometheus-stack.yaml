@@ -8,3 +8,5 @@ prometheus:
     resources:
       requests: {cpu: 100m, memory: 256Mi}
       limits: {memory: 1Gi}
+
+kubeProxy: {enabled: true}   # kind runs kube-proxy, unlike aks (see platform/kube-prometheus-stack.yaml)

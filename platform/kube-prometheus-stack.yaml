@@ -6,3 +6,19 @@ prometheus:
     podMonitorSelectorNilUsesHelmValues: false
     ruleSelectorNilUsesHelmValues: false
     retention: 15d
+
+# aks with the cilium data plane runs no kube-proxy (cilium replaces it), so the kube-proxy target
+# would always be down and KubeProxyDown would fire. kind does run it: environments/kind turns it back on
+kubeProxy:
+  enabled: false
+
+# grafana loads every configmap labelled grafana_dashboard: "1" from every namespace (these are the
+# chart defaults, written out so charts/dashboards can rely on them). the namespace selectors on the
+# prometheus side are {} in the chart = all namespaces, so no change is needed there
+grafana:
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      labelValue: "1"
+      searchNamespace: ALL
