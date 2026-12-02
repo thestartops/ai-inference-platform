@@ -24,9 +24,14 @@ say "argo cd chart $ARGOCD_CHART_VERSION"
 $h upgrade --install argocd argo-cd --repo "$ARGOCD_REPO" --version "$ARGOCD_CHART_VERSION" \
   -n argocd --create-namespace -f "$ROOT/platform/argocd.yaml" --wait --timeout 10m >/dev/null
 
+say "grafana admin secret (made once, never in git)"
+ensure_grafana_admin "$k"
+
 say "root app $(yq -r '.metadata.name' < "$root")"
 $k apply -f "$root" >/dev/null
 
 say "done. watch the waves:  $k -n argocd get applications -w"
 say "ui:  $k -n argocd port-forward svc/argocd-server 8080:443   (user admin)"
 say "password:  $k -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d"
+say "grafana:  $k -n monitoring port-forward svc/kube-prometheus-stack-grafana 3000:80   (user admin)"
+say "password:  $k -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d"

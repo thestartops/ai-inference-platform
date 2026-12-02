@@ -16,6 +16,13 @@ kubeProxy:
 # chart defaults, written out so charts/dashboards can rely on them). the namespace selectors on the
 # prometheus side are {} in the chart = all namespaces, so no change is needed there
 grafana:
+  # the login comes from a secret made once per cluster (scripts/bootstrap-gitops.sh, deploy.sh),
+  # never from git. left to the chart, the password is random at render time: argo cd renders
+  # without the cluster, so a later render can write a new one while grafana keeps its first
+  admin:
+    existingSecret: grafana-admin
+    userKey: admin-user
+    passwordKey: admin-password
   sidecar:
     dashboards:
       enabled: true

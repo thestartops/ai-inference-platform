@@ -56,3 +56,14 @@ values_args() {
   [ -f "$infra/$chart.yaml" ] && args+=(-f "$infra/$chart.yaml")
   echo "${args[@]}"
 }
+
+# grafana's admin login: one random password per cluster, kept in a secret that no chart and no git
+# file owns (platform/kube-prometheus-stack.yaml points grafana at it). made only if it is missing,
+# so a rerun never changes a password grafana already stored on its first start
+ensure_grafana_admin() {
+  local k="$1"
+  $k create namespace monitoring --dry-run=client -o yaml | $k apply -f - >/dev/null
+  $k -n monitoring get secret grafana-admin >/dev/null 2>&1 && return 0
+  $k -n monitoring create secret generic grafana-admin --from-literal=admin-user=admin \
+    --from-literal=admin-password="$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)" >/dev/null
+}

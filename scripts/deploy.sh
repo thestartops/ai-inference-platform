@@ -24,6 +24,7 @@ say "namespaces"
 for ns in gateway llm-gateway models monitoring; do
   $k create namespace "$ns" --dry-run=client -o yaml | $k apply -f - >/dev/null
 done
+ensure_grafana_admin "$k"
 
 if on inferencePool; then
   say "1. InferencePool CRD $GAIE_VERSION"
