@@ -68,17 +68,26 @@ spec:
           args:
             - |
               dest="{{ include "vllm.modelRef" . }}"
+              src="$dest.tmp/{{ .Values.model.azureBlob.prefix }}"
               if [ -f "$dest/.complete" ]; then echo "weights already here: $dest"; exit 0; fi
               az login --service-principal -u "$AZURE_CLIENT_ID" -t "$AZURE_TENANT_ID" \
                 --federated-token "$(cat "$AZURE_FEDERATED_TOKEN_FILE")" --allow-no-subscriptions --output none
-              mkdir -p "$dest"
+              # start clean (a pod killed half way leaves a partial copy), and create the staging folder:
+              # download-batch only writes into a destination that already exists
+              rm -rf "$dest" "$dest.tmp"
+              mkdir -p "$dest" "$dest.tmp"
               az storage blob download-batch --auth-mode login \
                 --account-name "{{ .Values.model.azureBlob.account }}" \
                 --source "{{ .Values.model.azureBlob.container }}" \
                 --pattern "{{ .Values.model.azureBlob.prefix }}/*" \
                 --destination "$dest.tmp" --max-connections 16 --output none
-              mv "$dest.tmp/{{ .Values.model.azureBlob.prefix }}"/* "$dest"/ && rm -rf "$dest.tmp"
+              # a wrong prefix downloads nothing and exits 0: check for a model before calling it done
+              [ -f "$src/config.json" ] || { echo "no config.json under $src: wrong prefix, or the upload is missing" >&2; exit 1; }
+              ls "$src"/*.safetensors >/dev/null 2>&1 || { echo "no .safetensors under $src" >&2; exit 1; }
+              mv "$src"/* "$dest"/
+              rm -rf "$dest.tmp"
               touch "$dest/.complete"
+              echo "weights ready: $(du -sh "$dest" | cut -f1) in $dest"
           resources:
             requests: {cpu: "1", memory: 1Gi}
             limits: {memory: 2Gi}
