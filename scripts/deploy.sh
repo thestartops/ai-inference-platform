@@ -24,6 +24,13 @@ say "namespaces"
 for ns in gateway llm-gateway models monitoring; do
   $k create namespace "$ns" --dry-run=client -o yaml | $k apply -f - >/dev/null
 done
+# pod security admission: warn and audit at restricted, enforce nothing yet. on kind all three pass
+# baseline; restricted flags litellm and the engine (runAsNonRoot). monitoring is left out: the node
+# exporter needs host access. argo cd creates these namespaces on aks, so it does not set the labels
+for ns in gateway llm-gateway models; do
+  $k label --overwrite namespace "$ns" pod-security.kubernetes.io/warn=restricted \
+    pod-security.kubernetes.io/audit=restricted >/dev/null
+done
 ensure_grafana_admin "$k"
 
 if on inferencePool; then
