@@ -55,6 +55,10 @@ edge() { curl -sk --resolve "$host:18443:127.0.0.1" "https://$host:18443$1" "${@
 say "1. a team key from the llm gateway's admin api (inside the cluster only, master key)"
 master="$($k -n llm-gateway get secret litellm-secrets -o jsonpath='{.data.master-key}' | base64 -d)" \
   || die "can't read the litellm master key (secret litellm-secrets in llm-gateway)"
+# litellm 1.111 refuses a key whose team is not in the database ("Team doesn't exist in db"), so make
+# the team first. a second run gets "already exists", which is fine
+curl -s localhost:14000/team/new -H "Authorization: Bearer $master" -H 'content-type: application/json' \
+  -d '{"team_id":"smoke","team_alias":"smoke"}' >/dev/null || true
 key="$(curl -s localhost:14000/key/generate -H "Authorization: Bearer $master" -H 'content-type: application/json' \
   -d "{\"models\":[\"$model\"],\"team_id\":\"smoke\",\"max_budget\":1,\"rpm_limit\":60,\"duration\":\"1h\"}" | jq -r .key)" || true
 check "team key issued" sk- "${key:0:3}"
@@ -83,18 +87,26 @@ probe() {
       sh -c 'curl -s -m 5 -o /dev/null -w "%{http_code}" http://vllm-llama-3-1-8b-instruct.models.svc:8000/v1/models; echo " rc=$?"' \
       2>/dev/null | grep -oE '[0-9]{3} rc=[0-9]+' | tail -1; } || true
 }
-allowed="$(probe llm-gateway)"
-check "control: llm-gateway reaches the engine" "200 rc=0" "${allowed:-probe did not run}"
+# who may call the engine: litellm (llm-gateway) when it calls vllm directly (dev), the internal envoy
+# (gateway) when the inference pool sits in between (kind, prod)
+ctl_ns=llm-gateway; component_on "$env" inferencePool && ctl_ns=gateway
+allowed="$(probe "$ctl_ns")"
+check "control: $ctl_ns reaches the engine" "200 rc=0" "${allowed:-probe did not run}"
 blocked="$(probe default)"
 check "engine not reachable from another namespace" blocked \
   "$(case "$blocked" in "000 rc=28"|"000 rc=7") echo blocked ;; "") echo "probe did not run" ;; *) echo "open: $blocked" ;; esac)"
 
 # successful requests each engine pod has served so far, one "pod count" line per pod
+# read through a port-forward to each pod: the simulator image has no shell, so kubectl exec can't
+# run there, and a port-forward enters the pod directly (the network policy doesn't apply to it)
 engine_counts() {
-  local p
+  local p pf port=18300
   for p in $($k -n models get pods -l inference.platform/model=llama-3-1-8b-instruct -o name); do
-    echo "$p $($k -n models exec "$p" -- sh -c 'wget -qO- localhost:8000/metrics 2>/dev/null || curl -s localhost:8000/metrics' \
-      | awk '/^vllm:request_success_total/ {s+=$NF} END {print s+0}')"
+    $k -n models port-forward "$p" "$port:8000" >/dev/null 2>&1 & pf=$!
+    for _ in $(seq 1 40); do (echo >"/dev/tcp/127.0.0.1/$port") 2>/dev/null && break; sleep 0.25; done
+    echo "$p $(curl -s "localhost:$port/metrics" | awk '/^vllm:request_success_total/ {s+=$NF} END {print s+0}')"
+    kill "$pf" 2>/dev/null || true; wait "$pf" 2>/dev/null || true
+    port=$((port+1))
   done
 }
 # pods whose count went up between two engine_counts snapshots
@@ -105,7 +117,7 @@ say "5. the endpoint picker spreads requests over the engine pods"
 before="$(engine_counts)" || true
 codes="$(mktemp -d)"; req_pids=()
 for i in $(seq 1 12); do
-  edge /v1/chat/completions -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $key" -H 'content-type: application/json' \
+  edge /v1/chat/completions -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $key" -H 'content-type: application/json' \
     -d "{\"model\":\"$model\",\"messages\":[{\"role\":\"user\",\"content\":\"q$i $RANDOM\"}],\"max_tokens\":40}" >"$codes/$i" &
   req_pids+=($!)
 done
@@ -127,8 +139,12 @@ say "6. autoscaling and alerts are wired"
 component_on "$env" keda && check "keda scaledobject ready" True "$($k -n models get scaledobject -o jsonpath='{.items[0].status.conditions[?(@.type=="Ready")].status}')"
 $k -n monitoring port-forward svc/kube-prometheus-stack-prometheus 19090:9090 >/dev/null 2>&1 & pids+=($!)
 wait_port 19090 svc/kube-prometheus-stack-prometheus
-series="$(curl -s 'localhost:19090/api/v1/query' --data-urlencode 'query=count(vllm:num_requests_waiting{namespace="models"})' | jq -r '.data.result[0].value[1] // 0')" || true
 want=1; component_on "$env" inferencePool && want=2
+# a pod that just started is scraped on the next interval: ask for up to a minute
+for _ in $(seq 1 12); do
+  series="$(curl -s 'localhost:19090/api/v1/query' --data-urlencode 'query=count(vllm:num_requests_waiting{namespace="models"})' | jq -r '.data.result[0].value[1] // 0')" || true
+  [ "${series:-0}" -ge "$want" ] && break; sleep 5
+done
 check "prometheus scrapes every engine pod" yes "$( [ "${series:-0}" -ge "$want" ] && echo yes || echo "no ($series)")"
 rules="$(curl -s localhost:19090/api/v1/rules | jq '[.data.groups[].rules[].name | select(startswith("Vllm"))] | length')" || true
 check "vllm alert rules loaded" 5 "$rules"
