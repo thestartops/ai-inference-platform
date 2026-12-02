@@ -4,9 +4,11 @@ redis:
   enabled: true
   host: redis.llm-gateway.svc.cluster.local
   port: 6379
+# the limit matches dev (chart default 2Gi): litellm 1.111 was OOMKilled at 1Gi while starting,
+# so kind now proves the limit aks will use. the request stays low to fit two pods on a laptop
 resources:
   requests: {cpu: 100m, memory: 512Mi}
-  limits: {memory: 1Gi}
+  limits: {memory: 2Gi}
 route:
   hostnames: [llm.kind.local]
 metrics:
