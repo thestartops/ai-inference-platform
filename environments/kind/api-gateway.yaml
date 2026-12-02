@@ -5,12 +5,14 @@ edge:
   service:
     type: ClusterIP           # no cloud load balancer on kind: the test port-forwards to it
   replicas: 1
+  pdbMinAvailable: 0          # one replica on one node: a pdb of 1 would block every drain
   resources:
     requests: {cpu: 50m, memory: 64Mi}
     limits: {memory: 512Mi}
   drainTimeout: 5s
 inference:
   replicas: 1
+  pdbMinAvailable: 0
   resources:
     requests: {cpu: 50m, memory: 64Mi}
     limits: {memory: 512Mi}
