@@ -117,7 +117,9 @@ config:
     cooldown_time: 30
   litellm_settings:
     callbacks: ["prometheus"]     # /metrics: requests, tokens, spend, latency per key, team and model
-    require_auth_for_metrics_endpoint: false   # network policy limits /metrics to the monitoring namespace
+    # no key on /metrics: the edge routes 4 exact paths so it is not public, but the network policy works on
+    # ports, so gateway and monitoring pods that may call 4000 can also read it. true + a scrape key if that matters
+    require_auth_for_metrics_endpoint: false
     drop_params: true             # silently drop OpenAI params the backend doesn't support instead of 400
     request_timeout: 290
     turn_off_message_logging: true  # no prompts or answers in logs or callbacks: they are user data

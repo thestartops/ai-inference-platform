@@ -45,7 +45,7 @@ resources:
 autoscaling:
   enabled: true
   minReplicas: 2              # two warm replicas: a node loss or upgrade never takes the model down
-  maxReplicas: 6              # = gpu pool max_count in terraform. the cost ceiling
+  maxReplicas: 6              # = gpu pool max_count in terraform. caps gpu nodes, so gpu spend per hour (not the bill)
   waitingPerReplica: 5
   prometheusAddress: http://kube-prometheus-stack-prometheus.monitoring.svc:9090
   cooldownPeriod: 600
