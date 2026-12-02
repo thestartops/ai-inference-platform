@@ -48,7 +48,7 @@ edge:
   client:
     requestReceivedTimeout: 30s   # the whole request must arrive within this. stops slow-upload attacks
     idleTimeout: 300s             # an open connection with nothing moving. above the longest stream gap
-    bufferLimit: 4Mi              # biggest request body envoy accepts. long prompts are big; images bigger
+    bufferLimit: 4Mi              # per-connection buffer, not a body cap: a 6 MB request passed it on kind (2026-12-02)
     connectionLimit: 20000        # per envoy pod
   # backend side (BackendTrafficPolicy, applies to every route on the edge)
   backend:
