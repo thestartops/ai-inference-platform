@@ -47,7 +47,8 @@ edge:
   # client side limits (ClientTrafficPolicy)
   client:
     requestReceivedTimeout: 30s   # the whole request must arrive within this. stops slow-upload attacks
-    idleTimeout: 300s             # an open connection with nothing moving. above the longest stream gap
+    idleTimeout: 300s             # a kept-alive connection with no request in flight is closed after this (envoy default 1h)
+    streamIdleTimeout: 300s       # a running request or stream with no bytes either way is cut after this (envoy default 5m)
     bufferLimit: 4Mi              # per-connection buffer, not a body cap: a 6 MB request passed it on kind (2026-12-02)
     connectionLimit: 20000        # per envoy pod
   # backend side (BackendTrafficPolicy, applies to every route on the edge)

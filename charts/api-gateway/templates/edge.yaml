@@ -82,6 +82,7 @@ spec:
     http:
       requestReceivedTimeout: {{ $e.client.requestReceivedTimeout }}
       idleTimeout: {{ $e.client.idleTimeout }}
+      streamIdleTimeout: {{ $e.client.streamIdleTimeout }}
   connection:
     bufferLimit: {{ $e.client.bufferLimit }}
     connectionLimit:
