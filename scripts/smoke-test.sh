@@ -82,10 +82,17 @@ check "http -> https 301" 301 "$(curl -s --resolve "$host:18080:127.0.0.1" "http
 # the engine must refuse pods from other namespaces. curl's exit code tells a real block (28 timeout,
 # 7 refused) from a probe that never ran (no output), which used to count as blocked. the same probe
 # from llm-gateway, which the network policy allows, must get through, so a broken probe can't pass
+# kubectl run -i sometimes attaches after a fast pod has exited and prints nothing (1 run in 3 on kind,
+# 2026-12-02), so an empty answer is tried once more. a real block still prints 000 rc=28 or rc=7
 probe() {
-  { $k run "np-probe-$1-$$" --rm -i --quiet --restart=Never --image=curlimages/curl:8.23.0 -n "$1" --command -- \
-      sh -c 'curl -s -m 5 -o /dev/null -w "%{http_code}" http://vllm-llama-3-1-8b-instruct.models.svc:8000/v1/models; echo " rc=$?"' \
-      2>/dev/null | grep -oE '[0-9]{3} rc=[0-9]+' | tail -1; } || true
+  local out="" i
+  for i in 1 2; do
+    out="$( { $k run "np-probe-$1-$$-$i" --rm -i --quiet --restart=Never --image=curlimages/curl:8.23.0 -n "$1" --command -- \
+        sh -c 'curl -s -m 5 -o /dev/null -w "%{http_code}" http://vllm-llama-3-1-8b-instruct.models.svc:8000/v1/models; echo " rc=$?"' \
+        2>/dev/null | grep -oE '[0-9]{3} rc=[0-9]+' | tail -1; } || true)"
+    [ -n "$out" ] && break
+  done
+  echo "$out"
 }
 # who may call the engine: litellm (llm-gateway) when it calls vllm directly (dev), the internal envoy
 # (gateway) when the inference pool sits in between (kind, prod)
