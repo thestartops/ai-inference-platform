@@ -25,7 +25,7 @@ config:
         api_base: http://vllm-llama-3-1-8b-instruct.models.svc.cluster.local:8000/v1
         api_key: none
         timeout: 280
-        stream_timeout: 30
+        stream_timeout: 280                # = timeout, reason in charts/llm-gateway/values.yaml
       model_info:
         id: llama-8b-selfhosted
 

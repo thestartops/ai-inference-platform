@@ -103,7 +103,12 @@ config:
         api_base: http://inference.gateway.svc.cluster.local/llama-3.1-8b-instruct/v1
         api_key: none
         timeout: 280              # below the inference route's 300s, so litellm reports the timeout, not envoy
-        stream_timeout: 30        # no first chunk in 30s on a stream = treat as failed
+        # on a live stream litellm 1.111 uses stream_timeout instead of timeout, as the limit on each read:
+        # the wait for the first chunk and every gap after it (completion_timeout.py for_stream). at 30 a
+        # first token after 35s failed with 408 when streaming but answered 200 without streaming (kind,
+        # 2026-12-02). = timeout, so both wait the same and litellm still answers before the edge's 300s.
+        # lower it to the measured p99 queue wait + first token on the gpu once that is measured
+        stream_timeout: 280
       model_info:
         id: llama-8b-selfhosted
   router_settings:
@@ -121,7 +126,7 @@ config:
     # ports, so gateway and monitoring pods that may call 4000 can also read it. true + a scrape key if that matters
     require_auth_for_metrics_endpoint: false
     drop_params: true             # silently drop OpenAI params the backend doesn't support instead of 400
-    request_timeout: 290
+    request_timeout: 290          # fallback for a model entry without its own timeout; the model's 280 wins
     turn_off_message_logging: true  # no prompts or answers in logs or callbacks: they are user data
   general_settings:
     master_key: os.environ/LITELLM_MASTER_KEY
