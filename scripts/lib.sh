@@ -67,3 +67,15 @@ ensure_grafana_admin() {
   $k -n monitoring create secret generic grafana-admin --from-literal=admin-user=admin \
     --from-literal=admin-password="$(head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24)" >/dev/null
 }
+
+# dev and prod scripts must never land on the laptop cluster by accident (make used to default
+# CTX to kind for every ENV). an aks context name never starts with kind-
+need_cluster_ctx() {
+  local env="$1" ctx="$2"
+  [ -n "$ctx" ] || die "pass --context explicitly: these scripts never trust the current kubectl context"
+  case "$env:$ctx" in
+    kind:kind-*) ;;
+    kind:*) die "env kind needs a kind context (kind-aip-kind), got $ctx" ;;
+    *:kind-*) die "env $env needs the aks context, got the kind cluster $ctx" ;;
+  esac
+}

@@ -8,7 +8,7 @@
 source "$(dirname "$0")/lib.sh"
 env="${1:-}"; need_env "$env"; shift
 ctx=""; [ "${1:-}" = --context ] && ctx="${2:?context}"
-[ -n "$ctx" ] || die "pass --context explicitly: this script never trusts the current kubectl context"
+need_cluster_ctx "$env" "$ctx"
 k="kubectl --context $ctx"; h="helm --kube-context $ctx"
 
 on() { component_on "$env" "$1"; }

@@ -3,20 +3,23 @@
 #   client -> edge gateway (https) -> litellm (team key) -> [inference gateway -> picker] -> engine pod
 # the bracketed hops only where components.inferencePool is on (kind, prod; dev calls vllm directly)
 #   scripts/smoke-test.sh --context kind-aip-kind
-#   scripts/smoke-test.sh --context <aks context> --env dev --host <edge host name>
+#   scripts/smoke-test.sh --context <aks context> --env dev --host <edge host name> [--public]
+# --public adds the same checks from outside: real dns, real certificate (production let's encrypt).
 # it calls the edge through a port-forward, so it proves the cluster path, not the public ip. from
 # outside, also run: curl -sv https://<edge host>/v1/models  (expect 401: no key)
 source "$(dirname "$0")/lib.sh"
-ctx=""; env=kind; host=""
+ctx=""; env=kind; host=""; public=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --context) ctx="${2:?context}"; shift 2 ;;
     --env) env="${2:?env}"; shift 2 ;;
     --host) host="${2:?host}"; shift 2 ;;
-    *) die "usage: scripts/smoke-test.sh --context <ctx> [--env kind|dev|prod] [--host name]" ;;
+    --public) public=1; shift ;;
+    *) die "usage: scripts/smoke-test.sh --context <ctx> [--env kind|dev|prod] [--host name] [--public]" ;;
   esac
 done
-[ -n "$ctx" ] || die "pass --context explicitly"; need_env "$env"
+need_env "$env"; need_cluster_ctx "$env" "$ctx"
+[ "$public" = 1 ] && [ "$env" = kind ] && die "--public needs a real dns name and certificate: dev or prod only"
 k="kubectl --context $ctx"
 # the edge name: --host, else the private repo's generated values (INFRA_VALUES_DIR=<infra repo>/generated/<env>).
 # never the env file: it holds a placeholder (llm-dev.example.com), and envoy's https listener only
@@ -34,7 +37,8 @@ pass=0; failn=0
 check() { if [ "$2" = "$3" ]; then echo "PASS $1 ($3)"; pass=$((pass+1)); else echo "FAIL $1: want $2, got $3"; failn=$((failn+1)); fi; }
 
 pids=()
-cleanup() { kill "${pids[@]}" 2>/dev/null || true; }
+codes=""
+cleanup() { kill "${pids[@]}" 2>/dev/null || true; [ -n "$codes" ] && rm -rf "$codes"; }
 trap cleanup EXIT
 # wait for a port-forward instead of a fixed sleep, and say which one never came up
 wait_port() {
@@ -85,24 +89,38 @@ blocked="$(probe default)"
 check "engine not reachable from another namespace" blocked \
   "$(case "$blocked" in "000 rc=28"|"000 rc=7") echo blocked ;; "") echo "probe did not run" ;; *) echo "open: $blocked" ;; esac)"
 
+# successful requests each engine pod has served so far, one "pod count" line per pod
+engine_counts() {
+  local p
+  for p in $($k -n models get pods -l inference.platform/model=llama-3-1-8b-instruct -o name); do
+    echo "$p $($k -n models exec "$p" -- sh -c 'wget -qO- localhost:8000/metrics 2>/dev/null || curl -s localhost:8000/metrics' \
+      | awk '/^vllm:request_success_total/ {s+=$NF} END {print s+0}')"
+  done
+}
+# pods whose count went up between two engine_counts snapshots
+pods_that_served() { awk 'NR==FNR {b[$1]=$2; next} ($2+0) > (b[$1]+0) {n++} END {print n+0}' <(echo "$1") <(echo "$2"); }
+
 if component_on "$env" inferencePool; then
 say "5. the endpoint picker spreads requests over the engine pods"
+before="$(engine_counts)" || true
+codes="$(mktemp -d)"; req_pids=()
 for i in $(seq 1 12); do
-  edge /v1/chat/completions -o /dev/null -H "Authorization: Bearer $key" -H 'content-type: application/json' \
-    -d "{\"model\":\"$model\",\"messages\":[{\"role\":\"user\",\"content\":\"q$i $RANDOM\"}],\"max_tokens\":40}" &
-done; wait
+  edge /v1/chat/completions -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $key" -H 'content-type: application/json' \
+    -d "{\"model\":\"$model\",\"messages\":[{\"role\":\"user\",\"content\":\"q$i $RANDOM\"}],\"max_tokens\":40}" >"$codes/$i" &
+  req_pids+=($!)
+done
+# only the requests: a bare wait would also wait for the port-forwards, which never exit
+wait "${req_pids[@]}" || true
+check "burst of 12 answered 200" 12 "$(cat "$codes"/* | grep -c '^200$')"
+after="$(engine_counts)" || true
+check "more than one engine pod served this burst" yes \
+  "$(n="$(pods_that_served "$before" "$after")"; [ "$n" -ge 2 ] && echo yes || echo "no ($n)")"
 pods_seen="$($k -n models logs deploy/llama-3-1-8b-instruct-epp --since=2m | grep -oE '"(pod|endpoint|targetPod|address)":"[^"]+"' | sort -u | wc -l)" || true
 echo "     picker log lines naming a target: $pods_seen distinct values"
-served="$(for p in $($k -n models get pods -l inference.platform/model=llama-3-1-8b-instruct -o name); do
-  $k -n models exec "$p" -- sh -c 'wget -qO- localhost:8000/metrics 2>/dev/null || curl -s localhost:8000/metrics' \
-  | awk '/^vllm:request_success_total/ {s+=$NF} END {print (s>0)?1:0}'; done | paste -sd+ | bc)"
-check "more than one engine pod served requests" yes "$( [ "${served:-0}" -ge 2 ] && echo yes || echo "no ($served)")"
 else
   say "5. no picker in $env: the one engine pod answers"
-  served="$(for p in $($k -n models get pods -l inference.platform/model=llama-3-1-8b-instruct -o name); do
-    $k -n models exec "$p" -- sh -c 'wget -qO- localhost:8000/metrics 2>/dev/null || curl -s localhost:8000/metrics' \
-    | awk '/^vllm:request_success_total/ {s+=$NF} END {print (s>0)?1:0}'; done | paste -sd+ | bc)"
-  check "the engine pod served requests" yes "$( [ "${served:-0}" -ge 1 ] && echo yes || echo "no ($served)")"
+  check "the engine pod served requests" yes \
+    "$(n="$(pods_that_served "$(engine_counts | awk '{print $1, 0}')" "$(engine_counts)")"; [ "$n" -ge 1 ] && echo yes || echo "no ($n)")"
 fi
 
 say "6. autoscaling and alerts are wired"
@@ -114,6 +132,15 @@ want=1; component_on "$env" inferencePool && want=2
 check "prometheus scrapes every engine pod" yes "$( [ "${series:-0}" -ge "$want" ] && echo yes || echo "no ($series)")"
 rules="$(curl -s localhost:19090/api/v1/rules | jq '[.data.groups[].rules[].name | select(startswith("Vllm"))] | length')" || true
 check "vllm alert rules loaded" 5 "$rules"
+
+if [ "$public" = 1 ]; then
+say "7. from outside the cluster: the real dns name and certificate, normal tls verification"
+# what a client sees. no --resolve, no -k: a staging or broken certificate fails here (curl 60 -> 000)
+check "public: no key -> 401" 401 "$(curl -s -o /dev/null -w '%{http_code}' "https://$host/v1/models")"
+pstream="$(curl -sN "https://$host/v1/chat/completions" -H "Authorization: Bearer $key" -H 'content-type: application/json' \
+  -d "{\"model\":\"$model\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"count\"}],\"max_tokens\":10}")" || true
+check "public: stream ends with [DONE]" "data: [DONE]" "$(grep -v '^$' <<<"$pstream" | tail -1)"
+fi
 
 echo; echo "passed $pass, failed $failn"
 [ "$failn" = 0 ]

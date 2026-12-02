@@ -14,7 +14,7 @@ while [ $# -gt 0 ]; do
     *) die "unknown argument $1" ;;
   esac
 done
-[ -n "$ctx" ] || die "pass --context explicitly: this script never trusts the current kubectl context"
+need_cluster_ctx "$env" "$ctx"
 [ -f "$root" ] || die "root app not found: $root"
 grep -q 'OWNER\|from-terraform' "$root" && die "$root still has placeholders: rerun infra-values.sh in the infra repo after terraform apply"
 yq -e '.kind == "Application" and .spec.source.path == "gitops/apps"' < "$root" >/dev/null || die "$root is not a root app for gitops/apps"
