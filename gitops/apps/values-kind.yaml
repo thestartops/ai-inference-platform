@@ -1,8 +1,8 @@
 # kind: the whole path on a laptop, simulator instead of vllm. no gpu, no azure.
 # kind is deployed with scripts/deploy.sh; these switches are what it reads
 components:
-  aiGateway: true
-  inferencePool: true
+  aiGateway: false            # no endpoint picker on kind: litellm calls its backends directly
+  inferencePool: false
   certManager: true
   keda: true
   gpu: false

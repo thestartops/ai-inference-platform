@@ -17,6 +17,10 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{/* the full config: values.config plus what the switches below add */}}
 {{- define "llmgw.config" -}}
 {{- $c := deepCopy .Values.config -}}
+{{- with .Values.gemini }}
+{{- $params := dict "model" (required "gemini.model is required" .model) "api_key" "os.environ/GEMINI_API_KEY" }}
+{{- $_ := set $c "model_list" (append $c.model_list (dict "model_name" (required "gemini.alias is required" .alias) "litellm_params" $params)) }}
+{{- end }}
 {{- $gs := $c.general_settings | default dict -}}
 {{- if .Values.database.enabled -}}
 {{- $_ := set $gs "database_url" "os.environ/DATABASE_URL" -}}

@@ -17,7 +17,7 @@ spec:
       - http01:
           gatewayHTTPRoute:
             parentRefs:
-              - name: edge
+              - name: {{ .Values.edge.name }}
                 namespace: {{ .Release.Namespace }}
                 kind: Gateway
                 sectionName: http

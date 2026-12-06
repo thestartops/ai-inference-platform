@@ -11,7 +11,12 @@ podDisruptionBudget:
   enabled: false
 nodeSelector: {workload: apps}
 route:
+  gatewayNamespace: gateway
   hostnames: [llm-dev.example.com]   # your dev host name
+networkPolicy:
+  allowFrom:
+    - namespace: gateway
+    - namespace: monitoring
 metrics:
   serviceMonitor: {enabled: true}
 

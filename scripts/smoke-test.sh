@@ -19,6 +19,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 need_env "$env"; need_cluster_ctx "$env" "$ctx"
+select_namespaces "$env"
 [ "$public" = 1 ] && [ "$env" = kind ] && die "--public needs a real dns name and certificate: dev or prod only"
 k="kubectl --context $ctx"
 # the edge name: --host, else the private repo's generated values (INFRA_VALUES_DIR=<infra repo>/generated/<env>).
@@ -45,16 +46,16 @@ wait_port() {
   for _ in $(seq 1 30); do (echo >"/dev/tcp/127.0.0.1/$1") 2>/dev/null && return 0; sleep 1; done
   die "port-forward to $2 did not come up on localhost:$1"
 }
-$k -n gateway port-forward svc/edge 18443:443 18080:80 >/dev/null 2>&1 & pids+=($!)
-$k -n llm-gateway port-forward svc/litellm 14000:4000 >/dev/null 2>&1 & pids+=($!)
+$k -n "$EDGE_NAMESPACE" port-forward svc/edge 18443:443 18080:80 >/dev/null 2>&1 & pids+=($!)
+$k -n "$LITELLM_NAMESPACE" port-forward svc/litellm 14000:4000 >/dev/null 2>&1 & pids+=($!)
 wait_port 18443 svc/edge; wait_port 14000 svc/litellm
 # curl exits non-zero on a tls or connection error. under set -e that ended the whole run inside a
 # $(...) assignment with no summary, so the assignments below end in || true and the checks say FAIL
 edge() { curl -sk --resolve "$host:18443:127.0.0.1" "https://$host:18443$1" "${@:2}"; }
 
 say "1. a team key from the llm gateway's admin api (inside the cluster only, master key)"
-master="$($k -n llm-gateway get secret litellm-secrets -o jsonpath='{.data.master-key}' | base64 -d)" \
-  || die "can't read the litellm master key (secret litellm-secrets in llm-gateway)"
+master="$($k -n "$LITELLM_NAMESPACE" get secret litellm-secrets -o jsonpath='{.data.master-key}' | base64 -d)" \
+  || die "can't read the litellm master key (secret litellm-secrets in $LITELLM_NAMESPACE)"
 # litellm 1.111 refuses a key whose team is not in the database ("Team doesn't exist in db"), so make
 # the team first. a second run gets "already exists", which is fine
 curl -s localhost:14000/team/new -H "Authorization: Bearer $master" -H 'content-type: application/json' \
@@ -72,8 +73,12 @@ check "answer from the model" "$model" "$(head -1 <<<"$resp" | jq -r .model 2>/d
 say "3. streaming"
 stream="$(edge /v1/chat/completions -N -H "Authorization: Bearer $key" -H 'content-type: application/json' \
   -d "{\"model\":\"$model\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"count\"}],\"max_tokens\":10}")" || true
+# SSE allows CRLF; a short valid answer can arrive in a single content chunk.
+stream=${stream//$'\r'/}
 check "stream ends with [DONE]" "data: [DONE]" "$(grep -v '^$' <<<"$stream" | tail -1)"
-check "stream has chunks" yes "$( [ "$(grep -c '^data: {' <<<"$stream")" -ge 3 ] && echo yes || echo no)"
+check "stream contains generated text" true "$(
+  sed -n 's/^data: *{/{/p' <<<"$stream" | jq -s 'any(.[] | .choices[]?; (.delta.content? | type == "string" and length > 0))'
+)"
 
 say "4. what must be refused"
 check "no key -> 401" 401 "$(edge /v1/chat/completions -o /dev/null -w '%{http_code}' -H 'content-type: application/json' -d "$body")"
@@ -81,22 +86,22 @@ check "admin api not public -> 404" 404 "$(edge /key/generate -o /dev/null -w '%
 check "http -> https 301" 301 "$(curl -s --resolve "$host:18080:127.0.0.1" "http://$host:18080/v1/models" -o /dev/null -w '%{http_code}')"
 # the engine must refuse pods from other namespaces. curl's exit code tells a real block (28 timeout,
 # 7 refused) from a probe that never ran (no output), which used to count as blocked. the same probe
-# from llm-gateway, which the network policy allows, must get through, so a broken probe can't pass
+# from the allowed namespace (below) must get through, so a broken probe can't pass
 # kubectl run -i sometimes attaches after a fast pod has exited and prints nothing (1 run in 3 on kind,
 # 2026-12-02), so an empty answer is tried once more. a real block still prints 000 rc=28 or rc=7
 probe() {
   local out="" i
   for i in 1 2; do
     out="$( { $k run "np-probe-$1-$$-$i" --rm -i --quiet --restart=Never --image=curlimages/curl:8.23.0 -n "$1" --command -- \
-        sh -c 'curl -s -m 5 -o /dev/null -w "%{http_code}" http://vllm-llama-3-1-8b-instruct.models.svc:8000/v1/models; echo " rc=$?"' \
+        sh -c 'curl -s -m 5 -o /dev/null -w "%{http_code}" "$1"; echo " rc=$?"' sh "http://vllm-llama-3-1-8b-instruct.$MODEL_NAMESPACE.svc:8000/v1/models" \
         2>/dev/null | grep -oE '[0-9]{3} rc=[0-9]+' | tail -1; } || true)"
     [ -n "$out" ] && break
   done
   echo "$out"
 }
-# who may call the engine: litellm (llm-gateway) when it calls vllm directly (dev), the internal envoy
-# (gateway) when the inference pool sits in between (kind, prod)
-ctl_ns=llm-gateway; component_on "$env" inferencePool && ctl_ns=gateway
+# who may call the engine: litellm's namespace when it calls vllm directly, the internal envoy's
+# namespace when the inference pool sits in between
+ctl_ns="$LITELLM_NAMESPACE"; component_on "$env" inferencePool && ctl_ns="$EDGE_NAMESPACE"
 allowed="$(probe "$ctl_ns")"
 check "control: $ctl_ns reaches the engine" "200 rc=0" "${allowed:-probe did not run}"
 blocked="$(probe default)"
@@ -108,8 +113,8 @@ check "engine not reachable from another namespace" blocked \
 # run there, and a port-forward enters the pod directly (the network policy doesn't apply to it)
 engine_counts() {
   local p pf port=18300
-  for p in $($k -n models get pods -l inference.platform/model=llama-3-1-8b-instruct -o name); do
-    $k -n models port-forward "$p" "$port:8000" >/dev/null 2>&1 & pf=$!
+  for p in $($k -n "$MODEL_NAMESPACE" get pods -l inference.platform/model=llama-3-1-8b-instruct -o name); do
+    $k -n "$MODEL_NAMESPACE" port-forward "$p" "$port:8000" >/dev/null 2>&1 & pf=$!
     for _ in $(seq 1 40); do (echo >"/dev/tcp/127.0.0.1/$port") 2>/dev/null && break; sleep 0.25; done
     echo "$p $(curl -s "localhost:$port/metrics" | awk '/^vllm:request_success_total/ {s+=$NF} END {print s+0}')"
     kill "$pf" 2>/dev/null || true; wait "$pf" 2>/dev/null || true
@@ -134,7 +139,7 @@ check "burst of 12 answered 200" 12 "$(cat "$codes"/* | grep -c '^200$')"
 after="$(engine_counts)" || true
 check "more than one engine pod served this burst" yes \
   "$(n="$(pods_that_served "$before" "$after")"; [ "$n" -ge 2 ] && echo yes || echo "no ($n)")"
-pods_seen="$($k -n models logs deploy/llama-3-1-8b-instruct-epp --since=2m | grep -oE '"(pod|endpoint|targetPod|address)":"[^"]+"' | sort -u | wc -l)" || true
+pods_seen="$($k -n "$MODEL_NAMESPACE" logs deploy/llama-3-1-8b-instruct-epp --since=2m | grep -oE '"(pod|endpoint|targetPod|address)":"[^"]+"' | sort -u | wc -l)" || true
 echo "     picker log lines naming a target: $pods_seen distinct values"
 else
   say "5. no picker in $env: the one engine pod answers"
@@ -143,13 +148,13 @@ else
 fi
 
 say "6. autoscaling and alerts are wired"
-component_on "$env" keda && check "keda scaledobject ready" True "$($k -n models get scaledobject -o jsonpath='{.items[0].status.conditions[?(@.type=="Ready")].status}')"
+component_on "$env" keda && check "keda scaledobject ready" True "$($k -n "$MODEL_NAMESPACE" get scaledobject -o jsonpath='{.items[0].status.conditions[?(@.type=="Ready")].status}')"
 $k -n monitoring port-forward svc/kube-prometheus-stack-prometheus 19090:9090 >/dev/null 2>&1 & pids+=($!)
 wait_port 19090 svc/kube-prometheus-stack-prometheus
 want=1; component_on "$env" inferencePool && want=2
 # a pod that just started is scraped on the next interval: ask for up to a minute
 for _ in $(seq 1 12); do
-  series="$(curl -s 'localhost:19090/api/v1/query' --data-urlencode 'query=count(vllm:num_requests_waiting{namespace="models"})' | jq -r '.data.result[0].value[1] // 0')" || true
+  series="$(curl -s 'localhost:19090/api/v1/query' --data-urlencode "query=count(vllm:num_requests_waiting{namespace=\"$MODEL_NAMESPACE\"})" | jq -r '.data.result[0].value[1] // 0')" || true
   [ "${series:-0}" -ge "$want" ] && break; sleep 5
 done
 check "prometheus scrapes every engine pod" yes "$( [ "${series:-0}" -ge "$want" ] && echo yes || echo "no ($series)")"
@@ -162,6 +167,7 @@ say "7. from outside the cluster: the real dns name and certificate, normal tls 
 check "public: no key -> 401" 401 "$(curl -s -o /dev/null -w '%{http_code}' "https://$host/v1/models")"
 pstream="$(curl -sN "https://$host/v1/chat/completions" -H "Authorization: Bearer $key" -H 'content-type: application/json' \
   -d "{\"model\":\"$model\",\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"count\"}],\"max_tokens\":10}")" || true
+pstream=${pstream//$'\r'/}
 check "public: stream ends with [DONE]" "data: [DONE]" "$(grep -v '^$' <<<"$pstream" | tail -1)"
 fi
 

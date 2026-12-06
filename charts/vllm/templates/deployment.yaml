@@ -89,8 +89,7 @@ spec:
               touch "$dest/.complete"
               echo "weights ready: $(du -sh "$dest" | cut -f1) in $dest"
           resources:
-            requests: {cpu: "1", memory: 1Gi}
-            limits: {memory: 2Gi}
+            {{- toYaml .Values.model.azureBlob.resources | nindent 12 }}
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
           volumeMounts:

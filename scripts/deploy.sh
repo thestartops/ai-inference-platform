@@ -9,6 +9,7 @@ source "$(dirname "$0")/lib.sh"
 env="${1:-}"; need_env "$env"; shift
 ctx=""; [ "${1:-}" = --context ] && ctx="${2:?context}"
 need_cluster_ctx "$env" "$ctx"
+select_namespaces "$env"
 k="kubectl --context $ctx"; h="helm --kube-context $ctx"
 
 on() { component_on "$env" "$1"; }
@@ -21,13 +22,13 @@ if [ "$env" != kind ]; then
 fi
 
 say "namespaces"
-for ns in gateway llm-gateway models monitoring; do
+for ns in "$EDGE_NAMESPACE" "$LITELLM_NAMESPACE" "$MODEL_NAMESPACE" monitoring; do
   $k create namespace "$ns" --dry-run=client -o yaml | $k apply -f - >/dev/null
 done
 # pod security admission: warn and audit at restricted, enforce nothing yet. on kind all three pass
 # baseline; restricted flags litellm and the engine (runAsNonRoot). monitoring is left out: the node
 # exporter needs host access. argo cd creates these namespaces on aks, so it does not set the labels
-for ns in gateway llm-gateway models; do
+for ns in "$EDGE_NAMESPACE" "$LITELLM_NAMESPACE" "$MODEL_NAMESPACE"; do
   $k label --overwrite namespace "$ns" pod-security.kubernetes.io/warn=restricted \
     pod-security.kubernetes.io/audit=restricted >/dev/null
 done
@@ -85,16 +86,7 @@ if on gpu; then
 fi
 if [ "$env" = kind ]; then
   say "7. kind: dev secrets, postgres and redis"
-  if ! $k -n llm-gateway get secret litellm-secrets >/dev/null 2>&1; then
-    pg="$(openssl rand -hex 16)"
-    $k -n llm-gateway create secret generic postgres-dev --from-literal=password="$pg" >/dev/null
-    $k -n llm-gateway create secret generic litellm-secrets \
-      --from-literal=master-key="sk-$(openssl rand -hex 24)" \
-      --from-literal=salt-key="$(openssl rand -hex 24)" \
-      --from-literal=database-url="postgresql://litellm:$pg@postgres.llm-gateway.svc.cluster.local:5432/litellm" >/dev/null
-  fi
-  $k apply -f "$ROOT/environments/kind/dev-deps.yaml" >/dev/null
-  $k -n llm-gateway rollout status statefulset/postgres --timeout=5m >/dev/null
+  "$ROOT/../Kind-setup/kind-data.sh" --context "$ctx"
 fi
 
 if on dashboards; then
@@ -105,7 +97,12 @@ fi
 while read -r c; do
   read -r rel chart ns <<<"$c"
   say "9. $chart -> $ns"
+  local_overlay=()
+  if [ "$env" = kind ] && [ "$chart" = llm-gateway ] &&
+     $k -n "$ns" get secret litellm-gemini >/dev/null 2>&1; then
+    local_overlay=(-f "$ROOT/environments/kind/llm-gateway-gemini.yaml")
+  fi
   # shellcheck disable=SC2046
-  $h upgrade --install "$rel" "$ROOT/charts/$chart" -n "$ns" $(values_args "$env" "$chart") --wait --timeout 15m >/dev/null
+  $h upgrade --install "$rel" "$ROOT/charts/$chart" -n "$ns" $(values_args "$env" "$chart") "${local_overlay[@]}" --wait --timeout 15m >/dev/null
 done < <(charts_for "$env")
 say "done. $( [ "$env" = kind ] && echo "test it: scripts/smoke-test.sh --context $ctx" )"

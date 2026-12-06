@@ -7,6 +7,7 @@ edge:
     clusterIssuer: letsencrypt
   replicas: 1
   pdbMinAvailable: 0                   # one replica: let nodes drain
+  allowedNamespaces: [llm-gateway]
 # dev serves one vllm replica: an endpoint picker would have one pod to choose from, so the
 # internal inference gateway is off and litellm calls the vllm service directly (llm-gateway.yaml).
 # prod keeps it (environments/prod/api-gateway.yaml)

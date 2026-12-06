@@ -10,7 +10,7 @@ spec:
   parentRefs:
     - name: {{ .Values.route.gatewayName }}
       namespace: {{ .Values.route.gatewayNamespace }}
-      sectionName: https
+      sectionName: {{ .Values.route.sectionName }}
   {{- with .Values.route.hostnames }}
   hostnames:
     {{- toYaml . | nindent 4 }}

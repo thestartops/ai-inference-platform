@@ -17,6 +17,8 @@
 modelName: llama-3.1-8b-instruct
 # the vllm chart's release name (its pods carry app.kubernetes.io/instance=<this>)
 vllmRelease: vllm-llama
+# the vllm chart's app.kubernetes.io/name label (its chart name, or nameOverride)
+vllmName: vllm
 
 targetPort: 8000
 
@@ -56,7 +58,7 @@ route:
   enabled: true
   # the internal gateway (charts/api-gateway, inference.enabled)
   gatewayName: inference
-  gatewayNamespace: gateway
+  gatewayNamespace: envoy-proxies
   # one gateway serves many models; the first path segment says which. the llm gateway's api_base
   # for this model is http://<inference gateway>/<pathPrefix>/v1
   pathPrefix: /llama-3.1-8b-instruct
@@ -67,5 +69,5 @@ route:
 networkPolicy:
   enabled: true
   # envoy (inference gateway pods) calls the picker's gRPC port; prometheus reads its metrics
-  gatewayNamespace: gateway
+  gatewayNamespace: envoy-proxies
   monitoringNamespace: monitoring

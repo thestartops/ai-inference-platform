@@ -12,10 +12,25 @@ need_env() {
   case "${1:-}" in kind|dev|prod) ;; *) die "environment must be kind, dev or prod (got '${1:-}')" ;; esac
 }
 
-# our charts: release name, chart folder, namespace. order = deploy order
+# namespaces per environment. the same names as the charts' values.yaml and gitops/apps/values.yaml;
+# dev keeps the names terraform bound its workload identity to (gitops/apps/values-dev.yaml)
+select_namespaces() {
+  EDGE_NAMESPACE=envoy-proxies
+  LITELLM_NAMESPACE=litellm-gateway
+  MODEL_NAMESPACE=model-serving
+  POSTGRES_NAMESPACE=postgres-db
+  REDIS_NAMESPACE=redis-db
+  if [ "$1" = dev ]; then
+    EDGE_NAMESPACE=gateway
+    LITELLM_NAMESPACE=llm-gateway
+    MODEL_NAMESPACE=models
+  fi
+}
+
+# our charts: release name, chart folder, which namespace (edge, litellm or models). order = deploy order
 CHARTS=(
-  "api-gateway api-gateway gateway"
-  "llm-gateway llm-gateway llm-gateway"
+  "api-gateway api-gateway edge"
+  "llm-gateway llm-gateway litellm"
   "vllm-llama vllm models"
   "pool-llama inference-pool models"
 )
@@ -38,9 +53,14 @@ component_on() {
 # our charts in one environment, in deploy order (the inference pool only where it is switched on)
 charts_for() {
   local env="$1" c
+  select_namespaces "$env"
   for c in "${CHARTS[@]}"; do
     [[ "$c" == "pool-llama "* ]] && ! component_on "$env" inferencePool && continue
-    echo "$c"
+    case "${c##* }" in
+      edge) echo "${c% *} $EDGE_NAMESPACE" ;;
+      litellm) echo "${c% *} $LITELLM_NAMESPACE" ;;
+      models) echo "${c% *} $MODEL_NAMESPACE" ;;
+    esac
   done
 }
 

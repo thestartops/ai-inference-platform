@@ -4,3 +4,8 @@ pool:
   failureMode: FailClose      # dev: a broken picker should fail loudly, not hide behind random routing
 endpointPicker:
   nodeSelector: {workload: apps}
+
+route:
+  gatewayNamespace: gateway
+networkPolicy:
+  gatewayNamespace: gateway

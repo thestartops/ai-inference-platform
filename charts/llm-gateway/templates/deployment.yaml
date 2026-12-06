@@ -27,7 +27,7 @@ spec:
     spec:
       serviceAccountName: {{ .Values.serviceAccount.name }}
       automountServiceAccountToken: {{ .Values.azureKeyVault.enabled }}
-      terminationGracePeriodSeconds: 60   # streams in flight get a minute to finish on rollout
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
       {{- if and .Values.migrations.enabled .Values.database.enabled }}
@@ -42,8 +42,7 @@ spec:
           env:
             {{- include "llmgw.env" . | nindent 12 }}
           resources:
-            requests: {cpu: 200m, memory: 512Mi}
-            limits: {memory: 1Gi}
+            {{- toYaml .Values.migrations.resources | nindent 12 }}
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
           {{- if .Values.azureKeyVault.enabled }}
@@ -58,6 +57,13 @@ spec:
           args: ["--config", "/app/config.yaml", "--port", "{{ .Values.service.port }}", "--num_workers", "{{ .Values.numWorkers }}"]
           env:
             {{- include "llmgw.env" . | nindent 12 }}
+            {{- with .Values.gemini }}
+            - name: GEMINI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "gemini.secretName is required" .secretName | quote }}
+                  key: {{ .secretKey | default "GEMINI_API_KEY" | quote }}
+            {{- end }}
             {{- if and .Values.migrations.enabled .Values.database.enabled }}
             - name: DISABLE_SCHEMA_UPDATE   # the init container owns schema changes
               value: "true"
@@ -92,7 +98,7 @@ spec:
             failureThreshold: 4
           lifecycle:
             preStop:
-              sleep: {seconds: 10}
+              sleep: {seconds: {{ .Values.preStopSleepSeconds }}}
           resources:
             {{- toYaml .Values.resources | nindent 12 }}
           securityContext:

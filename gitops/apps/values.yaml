@@ -20,6 +20,12 @@ targetRevision: main
 project: default
 destinationServer: https://kubernetes.default.svc
 
+# where our charts run. scripts/lib.sh select_namespaces keeps the same names for the script path
+namespaces:
+  edge: envoy-proxies             # api-gateway: edge and inference envoy
+  litellm: litellm-gateway        # llm-gateway
+  models: model-serving           # vllm and the inference pool
+
 # helm values from terraform outputs, keyed by chart folder (vllm, llm-gateway, api-gateway).
 # written by scripts/infra-values.sh in the private repo
 infra: {}

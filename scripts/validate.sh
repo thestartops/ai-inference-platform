@@ -12,6 +12,37 @@ for c in dashboards; do
   helm lint "$ROOT/charts/$c" >/dev/null && helm template "$c" "$ROOT/charts/$c" -n monitoring >/dev/null \
     && echo "ok   charts/$c: lint + render" || { echo "FAIL charts/$c"; fail=1; }
 done
+db_charts="$ROOT/../ai-inference-platform-db/charts"
+if [ -d "$db_charts" ]; then
+  for chart in postgres-db redis-db; do
+    if helm lint "$db_charts/$chart" >/dev/null &&
+       helm template "$chart" "$db_charts/$chart" -n "$chart" >/dev/null; then
+      echo "ok   ai-inference-platform-db $chart: lint + render"
+    else
+      echo "FAIL ai-inference-platform-db $chart"
+      fail=1
+    fi
+  done
+  # the other storage path: an existing class instead of the bundled provisioner
+  if helm template postgres-db "$db_charts/postgres-db" -n postgres-db --set localStorage.enabled=false \
+       --set postgres.storageClassName=standard --set postgres.createSecret=false >/dev/null; then
+    echo "ok   ai-inference-platform-db postgres-db: render without local storage"
+  else
+    echo "FAIL ai-inference-platform-db postgres-db without local storage"
+    fail=1
+  fi
+else
+  echo "skip database charts: standalone DB checkout is absent"
+fi
+# deploy.sh adds this overlay on kind when the litellm-gemini secret exists
+# shellcheck disable=SC2046
+if helm lint "$ROOT/charts/llm-gateway" $(values_args kind llm-gateway) \
+     -f "$ROOT/environments/kind/llm-gateway-gemini.yaml" >/dev/null; then
+  echo "ok   kind/llm-gateway + gemini overlay: lint + render"
+else
+  echo "FAIL kind/llm-gateway + gemini overlay"
+  fail=1
+fi
 for env in kind dev prod; do
   [ "$env" != kind ] && "$ROOT/scripts/infra-values.sh" "$env" --example >/dev/null
   while read -r c; do

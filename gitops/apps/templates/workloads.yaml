@@ -1,11 +1,12 @@
 {{- /* our charts: chart from this repo, environment values from this repo, azure ids from the root app */ -}}
 {{- $env := required "env is required" .Values.env -}}
 {{- $c := .Values.components -}}
+{{- $ns := .Values.namespaces -}}
 {{- $charts := list
-      (dict "name" "api-gateway" "release" "api-gateway" "chart" "api-gateway" "namespace" "gateway" "wave" 0 "on" true)
-      (dict "name" "llm-gateway" "release" "llm-gateway" "chart" "llm-gateway" "namespace" "llm-gateway" "wave" 1 "on" true)
-      (dict "name" "vllm-llama" "release" "vllm-llama" "chart" "vllm" "namespace" "models" "wave" 1 "on" true)
-      (dict "name" "pool-llama" "release" "pool-llama" "chart" "inference-pool" "namespace" "models" "wave" 2 "on" $c.inferencePool) -}}
+      (dict "name" "api-gateway" "release" "api-gateway" "chart" "api-gateway" "namespace" $ns.edge "wave" 0 "on" true)
+      (dict "name" "llm-gateway" "release" "llm-gateway" "chart" "llm-gateway" "namespace" $ns.litellm "wave" 1 "on" true)
+      (dict "name" "vllm-llama" "release" "vllm-llama" "chart" "vllm" "namespace" $ns.models "wave" 1 "on" true)
+      (dict "name" "pool-llama" "release" "pool-llama" "chart" "inference-pool" "namespace" $ns.models "wave" 2 "on" $c.inferencePool) -}}
 {{- range $charts }}
 {{- if .on }}
 ---

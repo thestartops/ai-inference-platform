@@ -8,3 +8,9 @@ components:
   keda: false
   gpu: true
   dashboards: true
+
+# terraform's workload identity for dev (litellm, vllm) is bound to these namespaces
+namespaces:
+  edge: gateway
+  litellm: llm-gateway
+  models: models

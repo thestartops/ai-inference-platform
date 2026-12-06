@@ -8,7 +8,7 @@ spec:
   # the same labels the vllm chart puts on its pods (charts/vllm vllm.selectorLabels)
   selector:
     matchLabels:
-      app.kubernetes.io/name: vllm
+      app.kubernetes.io/name: {{ .Values.vllmName }}
       app.kubernetes.io/instance: {{ .Values.vllmRelease }}
       inference.platform/model: {{ .Values.modelName | replace "." "-" }}
   targetPorts:

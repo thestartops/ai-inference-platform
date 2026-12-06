@@ -1,0 +1,5 @@
+# Add after llm-gateway.yaml to enable the hosted demo in kind.
+gemini:
+  alias: gemini-demo
+  model: gemini/gemini-3.1-flash-lite
+  secretName: litellm-gemini

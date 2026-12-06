@@ -18,6 +18,11 @@ createGatewayClass: true          # cluster scoped: exactly one release per clus
 
 edge:
   enabled: true
+  # name of the Gateway, its EnvoyProxy and service. routes attach to it (llm-gateway route.gatewayName)
+  name: edge
+  ports:
+    http: 80                      # redirect to https, and let's encrypt's http-01 check
+    https: 443
   # public host name. the certificate is issued for it, and clients must use it
   hostname: llm.example.com
   tls:
@@ -25,7 +30,7 @@ edge:
     # cert-manager issues and renews the certificate (annotation on the gateway). empty = bring your own secret
     clusterIssuer: letsencrypt
   # namespaces allowed to attach routes to the edge
-  allowedNamespaces: [llm-gateway]
+  allowedNamespaces: [litellm-gateway]
   service:
     type: LoadBalancer
     # Local keeps the client's real IP (needed for the IP allowlist and logs). azure's load balancer then
@@ -66,9 +71,12 @@ edge:
 
 inference:
   enabled: true
+  # name of the Gateway and its EnvoyProxy. model routes attach to it (inference-pool route.gatewayName)
+  name: inference
+  port: 80
   # the in-cluster service name litellm calls: http://<serviceName>.<namespace>.svc.cluster.local
   serviceName: inference
-  allowedNamespaces: [models]
+  allowedNamespaces: [model-serving]
   replicas: 2
   autoscaling:
     enabled: false

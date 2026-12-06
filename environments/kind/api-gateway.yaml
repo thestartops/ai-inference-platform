@@ -1,7 +1,10 @@
+gatewayClassName: eg-kind
 edge:
   hostname: llm.kind.local
+  # no cert-manager on kind for now: the edge-tls secret is made by hand with openssl (doc 01).
+  # to go back: clusterIssuer: selfsigned-kind and issuer.create: true, after installing cert-manager
   tls:
-    clusterIssuer: selfsigned
+    clusterIssuer: ""
   service:
     type: ClusterIP           # no cloud load balancer on kind: the test port-forwards to it
   replicas: 1
@@ -11,6 +14,7 @@ edge:
     limits: {memory: 512Mi}
   drainTimeout: 5s
 inference:
+  enabled: false              # no endpoint picker: litellm calls its backends directly
   replicas: 1
   pdbMinAvailable: 0
   resources:
@@ -18,5 +22,6 @@ inference:
     limits: {memory: 512Mi}
   drainTimeout: 5s
 issuer:
-  name: selfsigned
+  create: false
+  name: selfsigned-kind
   type: selfSigned

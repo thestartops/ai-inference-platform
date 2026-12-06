@@ -20,7 +20,7 @@ image:
 replicaCount: 2
 
 serviceAccount:
-  name: litellm                   # matches the federated credential in terraform (system:serviceaccount:llm-gateway:litellm)
+  name: litellm                   # matches the federated credential in terraform (system:serviceaccount:<namespace>:litellm)
   workloadIdentityClientId: ""    # terraform output litellm_client_id (needed for key vault)
 
 # secrets the proxy reads. one k8s secret, made one of two ways:
@@ -80,6 +80,9 @@ database:
 # release's service account and key vault secret exist, so on a fresh install it can't start.
 migrations:
   enabled: true
+  resources:
+    requests: {cpu: 200m, memory: 512Mi}
+    limits: {memory: 1Gi}
 
 # redis: shared counters. with more than one replica, per-key rpm/tpm limits and backend cooldowns are
 # counted per pod unless redis is on (POC 7 measured this: 3 pods = 3x the limit)
@@ -89,6 +92,14 @@ redis:
   port: 6379
   ssl: false
   passwordAuth: false
+
+# opt-in hosted alias, off when empty. needs its secret first, so it lives in an overlay:
+#   gemini:
+#     alias: gemini-demo                 # the model name clients send
+#     model: gemini/<model>              # litellm provider/model
+#     secretName: litellm-gemini         # secret holding the provider key
+#     secretKey: GEMINI_API_KEY          # key inside it (default GEMINI_API_KEY)
+gemini: {}
 
 # the litellm config file, written as-is into a configmap. litellm resolves os.environ/NAME at start.
 # a change here changes the pod template checksum, so pods roll.
@@ -100,7 +111,7 @@ config:
         # hosted_vllm/ = an OpenAI-compatible vLLM server. the part after / is the name vllm serves
         model: hosted_vllm/llama-3.1-8b-instruct
         # the inference gateway route for this model (charts/inference-pool route.pathPrefix)
-        api_base: http://inference.gateway.svc.cluster.local/llama-3.1-8b-instruct/v1
+        api_base: http://inference.envoy-proxies.svc.cluster.local/llama-3.1-8b-instruct/v1
         api_key: none
         timeout: 280              # below the inference route's 300s, so litellm reports the timeout, not envoy
         # on a live stream litellm 1.111 uses stream_timeout instead of timeout, as the limit on each read:
@@ -136,6 +147,11 @@ config:
 # one uvicorn worker per pod; scale with pods. per-pod metrics stay simple and HPA sees real load
 numWorkers: 1
 
+# on rollout, streams in flight get this long to finish. the preStop sleep lets the endpoint drop
+# out of the service before the proxy stops taking requests
+terminationGracePeriodSeconds: 60
+preStopSleepSeconds: 10
+
 resources:
   requests: {cpu: 500m, memory: 1Gi}
   limits: {memory: 2Gi}
@@ -164,7 +180,8 @@ service:
 route:
   enabled: true
   gatewayName: edge
-  gatewayNamespace: gateway
+  gatewayNamespace: envoy-proxies
+  sectionName: https              # the edge listener the route attaches to
   hostnames: []                   # empty = any host the gateway listener accepts
   paths:
     - /v1/chat/completions
@@ -181,7 +198,7 @@ metrics:
 networkPolicy:
   enabled: true
   allowFrom:
-    - namespace: gateway          # api gateway envoy pods
+    - namespace: envoy-proxies    # api gateway envoy pods
     - namespace: monitoring
 
 podSecurityContext:
